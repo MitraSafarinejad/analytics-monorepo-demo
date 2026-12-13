@@ -1,0 +1,9 @@
+product_id,product_name,category,unit_price,unit_cost
+1,Cloud Analytics Pro,Software,420.0,140.0
+2,Data Connector Hub,Software,260.0,90.0
+3,Enterprise Support Pack,Services,650.0,220.0
+4,BI Dashboard Starter,Software,180.0,55.0
+5,Migration Workshop,Services,950.0,380.0
+6,Edge Sensor Kit,Hardware,310.0,185.0
+7,Telemetry Gateway,Hardware,540.0,310.0
+8,Compliance Audit Suite,Services,780.0,260.0

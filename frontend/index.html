@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analytics AI Monorepo — ReAct Data Assistant</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar: Data & Knowledge Management -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">AI</div>
+        <div>
+          <h1>Analytics Studio</h1>
+          <p class="subtitle">ReAct + SQLGlot + Local RAG</p>
+        </div>
+      </div>
+
+      <div id="health-bar" class="health-bar status-checking">
+        <span class="dot"></span>
+        <span id="health-text">Checking services...</span>
+      </div>
+
+      <!-- Datasets Section -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Datasets (CSV / XLSX)</h2>
+          <span id="dataset-count" class="badge">0</span>
+        </div>
+        <form id="dataset-upload-form" class="upload-box">
+          <input type="file" id="dataset-file" accept=".csv,.xlsx,.xls" required />
+          <button type="submit" id="dataset-upload-btn" class="btn btn-primary btn-sm">Upload Dataset</button>
+        </form>
+        <div id="dataset-status" class="status-msg"></div>
+        <div id="datasets-list" class="item-list">
+          <div class="empty-hint">No datasets uploaded yet.</div>
+        </div>
+      </section>
+
+      <!-- Knowledge Base Section -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Knowledge Base (PDF / MD / TXT)</h2>
+          <span id="kb-count" class="badge">0</span>
+        </div>
+        <form id="kb-upload-form" class="upload-box">
+          <input type="file" id="kb-file" accept=".pdf,.md,.txt" required />
+          <button type="submit" id="kb-upload-btn" class="btn btn-secondary btn-sm">Upload Document</button>
+        </form>
+        <div id="kb-status" class="status-msg"></div>
+        <div id="kb-list" class="item-list">
+          <div class="empty-hint">No business documents uploaded yet.</div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Main Area: Chat, Charts, Tables, SQL & Execution Trace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <span class="workspace-pill">Workspace: <strong>default</strong></span>
+          <span id="model-pill" class="workspace-pill">Model: <strong>—</strong></span>
+        </div>
+        <button id="refresh-btn" class="btn btn-ghost btn-sm" title="Refresh datasets and KB">↻ Refresh</button>
+      </header>
+
+      <section id="chat-messages" class="chat-messages">
+        <div class="welcome-card">
+          <h2>Ask questions over your own data &amp; business rules</h2>
+          <p>
+            Upload CSV/Excel files and business documents from the left panel, then ask natural-language questions.
+            The ReAct agent inspects schemas, reads KPI definitions from your Knowledge Base, validates read-only SQL with SQLGlot, and builds charts from exact query results.
+          </p>
+          <div class="quick-prompts">
+            <button type="button" class="prompt-chip" data-prompt="Show monthly net revenue for the last six months and explain the trend.">
+              Monthly net revenue trend (6 months)
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Compare monthly net revenue across regions using the best chart and highlight the top performer.">
+              Monthly revenue by region (Multi-series)
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="What are the top 5 products by net revenue and what share does each category represent?">
+              Top 5 products ranking
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="روند درآمد خالص ماهانه در ۶ ماه گذشته را نشان بده و دلیل افت یا رشد آن را توضیح بده.">
+              تحلیل روند درآمد خالص (فارسی)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <form id="chat-form" class="chat-composer">
+        <textarea
+          id="question-input"
+          rows="2"
+          dir="auto"
+          placeholder="Ask an analytical question (English or Persian)... e.g., Show monthly net revenue for the last 6 months and explain the trend."
+          required
+        ></textarea>
+        <button type="submit" id="send-btn" class="btn btn-primary">Analyze ↵</button>
+      </form>
+    </main>
+  </div>
+</body>
+</html>

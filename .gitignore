@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+ai-service/data/app.db
+ai-service/data/uploads/
+.pytest_cache/

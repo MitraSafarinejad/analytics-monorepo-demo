@@ -1,0 +1,29 @@
+services:
+  ai-service:
+    build: ./ai-service
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_PATH=/app/data/app.db
+      - UPLOAD_DIR=/app/data/uploads
+    volumes:
+      - ./ai-service/data:/app/data
+
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      - AI_SERVICE_URL=http://ai-service:8001
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+    depends_on:
+      - ai-service
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
