@@ -150,3 +150,33 @@ def test_verification_tool_grounding(seeded_workspace):
     )
     assert bad["grounded"] is False
     assert len(bad["warnings"]) >= 1
+
+
+def _percent_and_abbrev_sql_results():
+    return [
+        {
+            "status": "success",
+            "rows": [{"growth_ratio": 0.152, "revenue": 78234}, {"order_count": 28500}],
+            "numeric_summary": {},
+        }
+    ]
+
+
+def test_verification_accepts_percent_and_abbreviated_claims():
+    res = verify_grounded_answer(
+        draft_answer="Growth is 15.2%, revenue is $78.2k, and there were 28.5k orders.",
+        sql_results=_percent_and_abbrev_sql_results(),
+        kb_passages=[],
+    )
+    assert res["grounded"] is True
+    assert res["warnings"] == []
+
+
+def test_verification_still_flags_unsupported_percent_and_abbreviation():
+    res = verify_grounded_answer(
+        draft_answer="Growth is 45% and revenue is 9.9k.",
+        sql_results=_percent_and_abbrev_sql_results(),
+        kb_passages=[],
+    )
+    assert res["grounded"] is False
+    assert len(res["warnings"]) >= 1

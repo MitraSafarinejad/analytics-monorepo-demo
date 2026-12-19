@@ -2,8 +2,33 @@ import re
 from typing import Any
 
 NUMBER_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_])(-?\d{1,3}(?:,\d{3})*(?:\.\d+)?|-?\d+(?:\.\d+)?)(?![%KkMmBbA-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])(-?\d{1,3}(?:,\d{3})*(?:\.\d+)?|-?\d+(?:\.\d+)?)(%|[KkMmBb])?(?![A-Za-z0-9_])"
 )
+_SUFFIX_MULTIPLIER = {"k": 1e3, "m": 1e6, "b": 1e9}
+
+
+def _parse_numeric_claims(text: str) -> list[tuple[float, str]]:
+    """Return (value, suffix) pairs. Abbreviations (k/M/B) are scaled; '%' stays unscaled and is tagged."""
+    claims: list[tuple[float, str]] = []
+    for match in NUMBER_PATTERN.finditer(text):
+        try:
+            value = float(match.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        suffix = (match.group(2) or "").lower()
+        if suffix == "%":
+            claims.append((value, "%"))
+        else:
+            claims.append((value * _SUFFIX_MULTIPLIER.get(suffix, 1.0), suffix))
+    return claims
+
+
+def _claim_matches(value: float, suffix: str, ref: float) -> bool:
+    if abs(value - ref) <= max(0.5, abs(ref) * 0.015):
+        return True
+    # A percent claim may correspond to a ratio cell (15.2% -> 0.152).
+    return suffix == "%" and abs(value / 100 - ref) <= max(0.005, abs(ref) * 0.015)
+
 
 def _extract_reference_numbers(
     sql_results: list[dict[str, Any]],
@@ -30,13 +55,9 @@ def _extract_reference_numbers(
                     refs.add(round(float(stat_val), 0))
 
     for passage in kb_passages:
-        for match in NUMBER_PATTERN.findall(passage.get("content", "")):
-            try:
-                num = float(match.replace(",", ""))
-                refs.add(round(num, 2))
-                refs.add(round(num, 0))
-            except ValueError:
-                continue
+        for num, _suffix in _parse_numeric_claims(passage.get("content", "")):
+            refs.add(round(num, 2))
+            refs.add(round(num, 0))
 
     return refs
 
@@ -62,24 +83,17 @@ def verify_grounded_answer(
         )
 
     # Extract notable numeric claims (ignoring tiny ordinals/years like 1..12 or 2020..2030)
-    claimed_numbers: list[float] = []
-    for raw in NUMBER_PATTERN.findall(draft_answer):
-        try:
-            val = float(raw.replace(",", ""))
-            if abs(val) > 12 and not (1990 <= val <= 2035 and val.is_integer()):
-                claimed_numbers.append(val)
-        except ValueError:
-            continue
+    claimed_numbers: list[tuple[float, str]] = []
+    for val, suffix in _parse_numeric_claims(draft_answer):
+        if abs(val) > 12 and not (1990 <= val <= 2035 and val.is_integer()):
+            claimed_numbers.append((val, suffix))
 
     ref_numbers = _extract_reference_numbers(successful_queries, kb_passages)
     unmatched: list[float] = []
 
     if claimed_numbers and successful_queries:
-        for num in claimed_numbers:
-            matched = any(
-                abs(num - ref) <= max(0.5, abs(ref) * 0.015)
-                for ref in ref_numbers
-            )
+        for num, suffix in claimed_numbers:
+            matched = any(_claim_matches(num, suffix, ref) for ref in ref_numbers)
             if not matched:
                 unmatched.append(num)
 
