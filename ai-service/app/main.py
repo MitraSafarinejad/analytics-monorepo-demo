@@ -1,12 +1,13 @@
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.agent.orchestrator import AnalyticsReActAgent
 from app.config import settings
-from app.database import init_db
+from app.database import WorkspaceIDError, init_db, normalize_workspace_id
 from app.models import ChatRequest, ChatResponse, DatasetInfo, KBDocumentInfo
 from app.services.ingestion_service import (
     IngestionError,
@@ -40,6 +41,20 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(WorkspaceIDError)
+async def invalid_workspace(_request: Request, exc: WorkspaceIDError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+async def upload_workspace_id(request: Request, workspace_id: str = Form(default="default")) -> str:
+    # FastAPI replaces an explicitly blank form field with its default. Check the
+    # original field so an invalid workspace cannot silently become "default".
+    original = (await request.form()).get("workspace_id", workspace_id)
+    if not isinstance(original, str):
+        raise WorkspaceIDError("Workspace ID must be a string.")
+    return normalize_workspace_id(original)
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -55,13 +70,13 @@ def health() -> dict[str, Any]:
 @app.post("/datasets/upload", response_model=DatasetInfo)
 async def upload_dataset(
     file: UploadFile = File(...),
-    workspace_id: str = Form(default="default"),
+    workspace_id: str = Depends(upload_workspace_id),
 ):
     content = await file.read()
     filename = file.filename or "dataset.csv"
     try:
         return ingest_dataset(filename=filename, content=content, workspace_id=workspace_id)
-    except IngestionError as exc:
+    except (IngestionError, WorkspaceIDError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Unexpected ingestion error: {exc}") from exc
@@ -75,13 +90,13 @@ def get_datasets(workspace_id: str = Query(default="default")):
 @app.post("/kb/upload", response_model=KBDocumentInfo)
 async def upload_kb_document(
     file: UploadFile = File(...),
-    workspace_id: str = Form(default="default"),
+    workspace_id: str = Depends(upload_workspace_id),
 ):
     content = await file.read()
     filename = file.filename or "document.txt"
     try:
         return ingest_knowledge_document(filename=filename, content=content, workspace_id=workspace_id)
-    except IngestionError as exc:
+    except (IngestionError, WorkspaceIDError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Unexpected KB ingestion error: {exc}") from exc

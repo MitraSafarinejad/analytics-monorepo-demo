@@ -1,7 +1,6 @@
 import re
 from typing import Any
-from app.config import settings
-from app.database import get_connection
+from app.database import get_connection, normalize_workspace_id
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "what", "how", "are", "was",
@@ -21,7 +20,7 @@ def search_knowledge_chunks(
     workspace_id: str | None = None,
     top_k: int = 4,
 ) -> list[dict[str, Any]]:
-    ws = workspace_id or settings.default_workspace
+    ws = normalize_workspace_id(workspace_id)
     tokens = _tokenize(query)
     if not tokens:
         return []
@@ -43,10 +42,11 @@ def search_knowledge_chunks(
             JOIN _meta_kb_chunks c ON c.id = CAST(_meta_kb_chunks_fts.chunk_id AS INTEGER)
             WHERE _meta_kb_chunks_fts MATCH ?
               AND _meta_kb_chunks_fts.workspace_id = ?
+              AND c.workspace_id = ?
             ORDER BY bm25_score ASC
             LIMIT ?
             """,
-            (fts_query, ws, top_k),
+            (fts_query, ws, ws, top_k),
         ).fetchall()
 
         if rows:

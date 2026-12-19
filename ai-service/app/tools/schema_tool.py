@@ -1,5 +1,5 @@
 from typing import Any
-from app.database import get_connection
+from app.database import get_connection, normalize_workspace_id
 from app.services.ingestion_service import list_datasets
 
 
@@ -31,6 +31,7 @@ def get_database_schema(
     workspace_id: str = "default",
     include_sample_rows: bool = True,
 ) -> dict[str, Any]:
+    workspace_id = normalize_workspace_id(workspace_id)
     datasets = list_datasets(workspace_id)
     if not datasets:
         return {

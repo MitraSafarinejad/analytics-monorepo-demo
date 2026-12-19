@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AI_SERVICE_ROOT = Path(__file__).resolve().parent.parent
@@ -11,7 +12,9 @@ class Settings(BaseSettings):
     database_path: str = "data/app.db"
     upload_dir: str = "data/uploads"
     max_upload_size_mb: int = 20
-    sql_row_limit: int = 100
+    sql_row_limit: int = Field(default=100, gt=0)
+    sql_query_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    sql_max_value_bytes: int = Field(default=1_000_000, gt=0)
     default_workspace: str = "default"
     max_agent_iterations: int = 6
 

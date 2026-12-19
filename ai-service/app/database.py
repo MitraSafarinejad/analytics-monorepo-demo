@@ -4,6 +4,18 @@ from pathlib import Path
 from app.config import settings
 
 
+class WorkspaceIDError(ValueError):
+    """Raised when a workspace identifier is invalid."""
+
+
+def normalize_workspace_id(workspace_id: str | None = None) -> str:
+    value = settings.default_workspace if workspace_id is None else workspace_id
+    normalized = value.lower()
+    if not normalized or any(not (c.isalnum() or c in ("_", "-")) for c in normalized):
+        raise WorkspaceIDError("Workspace ID must contain only letters, numbers, underscores, or hyphens.")
+    return normalized
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -86,15 +98,15 @@ def init_db(db_path: Path | None = None) -> None:
             INSERT OR IGNORE INTO _meta_workspaces (id, name, created_at)
             VALUES (?, ?, ?)
             """,
-            (settings.default_workspace, "Default Workspace", utc_now_iso()),
+            (normalize_workspace_id(), "Default Workspace", utc_now_iso()),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def ensure_workspace(workspace_id: str, db_path: Path | None = None) -> str:
-    clean_ws = "".join(c for c in workspace_id.lower() if c.isalnum() or c in ("_", "-")) or settings.default_workspace
+def ensure_workspace(workspace_id: str | None = None, db_path: Path | None = None) -> str:
+    clean_ws = normalize_workspace_id(workspace_id)
     conn = get_connection(read_only=False, db_path=db_path)
     try:
         conn.execute(

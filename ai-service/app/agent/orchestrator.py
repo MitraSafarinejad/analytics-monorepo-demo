@@ -6,6 +6,7 @@ from google.genai import types
 
 from app.agent.prompts import build_system_prompt
 from app.config import settings
+from app.database import normalize_workspace_id
 from app.models import ChatResponse, QueryTable, TokenUsage, TraceStep
 from app.services.gemini_service import GeminiConfigError, GeminiService
 from app.services.ingestion_service import list_datasets, list_kb_documents
@@ -349,7 +350,7 @@ class AnalyticsReActAgent:
 
     def run(self, question: str, workspace_id: str | None = None) -> ChatResponse:
         start_time = time.perf_counter()
-        ws = workspace_id or settings.default_workspace
+        ws = normalize_workspace_id(workspace_id)
 
         datasets = list_datasets(ws)
         kb_docs = list_kb_documents(ws)

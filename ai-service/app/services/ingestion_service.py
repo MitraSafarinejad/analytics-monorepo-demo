@@ -9,7 +9,7 @@ import pandas as pd
 from pypdf import PdfReader
 
 from app.config import settings
-from app.database import ensure_workspace, get_connection, utc_now_iso
+from app.database import ensure_workspace, get_connection, normalize_workspace_id, utc_now_iso
 from app.storage.local_storage import sanitize_identifier, save_uploaded_file
 
 ALLOWED_DATASET_EXTS = {".csv", ".xlsx", ".xls"}
@@ -135,7 +135,7 @@ def _generate_unique_table_name(conn, workspace_id: str, filename: str) -> str:
 
 
 def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
-    ws = ensure_workspace(workspace_id or settings.default_workspace)
+    ws = ensure_workspace(workspace_id)
     _validate_size(content)
 
     ext = Path(filename).suffix.lower()
@@ -265,7 +265,7 @@ def _chunk_text(text: str, chunk_size: int = 750, overlap: int = 120) -> list[st
 
 
 def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
-    ws = ensure_workspace(workspace_id or settings.default_workspace)
+    ws = ensure_workspace(workspace_id)
     _validate_size(content)
 
     text, file_type = _extract_text(filename, content)
@@ -324,7 +324,7 @@ def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str |
 
 
 def list_datasets(workspace_id: str | None = None) -> list[dict[str, Any]]:
-    ws = workspace_id or settings.default_workspace
+    ws = normalize_workspace_id(workspace_id)
     conn = get_connection(read_only=False)
     try:
         rows = conn.execute(
@@ -356,7 +356,7 @@ def list_datasets(workspace_id: str | None = None) -> list[dict[str, Any]]:
 
 
 def list_kb_documents(workspace_id: str | None = None) -> list[dict[str, Any]]:
-    ws = workspace_id or settings.default_workspace
+    ws = normalize_workspace_id(workspace_id)
     conn = get_connection(read_only=False)
     try:
         rows = conn.execute(
