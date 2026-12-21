@@ -1,29 +1,69 @@
 services:
   ai-service:
     build: ./ai-service
-    ports:
-      - "8001:8001"
-    env_file:
-      - .env
     environment:
+      - GEMINI_API_KEY
+      - GEMINI_MODEL
       - DATABASE_PATH=/app/data/app.db
       - UPLOAD_DIR=/app/data/uploads
+      - AUTH_REQUIRED
+      - WORKSPACE_API_KEYS
+      - MAX_UPLOAD_SIZE_MB
+      - MAX_DATASET_ROWS
+      - MAX_DATASET_COLUMNS
+      - MAX_DATASET_CELLS
+      - MAX_DOCUMENT_CHARS
+      - SQL_ROW_LIMIT
+      - SQL_QUERY_TIMEOUT_SECONDS
+      - SQL_MAX_VALUE_BYTES
+      - MAX_AGENT_ITERATIONS
+      - MAX_AGENT_TOOL_CALLS
+      - AGENT_TIMEOUT_SECONDS
+      - GEMINI_REQUEST_TIMEOUT_SECONDS
+      - GEMINI_MAX_OUTPUT_TOKENS
+      - MAX_TOOL_CONTEXT_CHARS
+      - REQUESTS_PER_MINUTE
+      - MAX_CONCURRENT_CHATS
+      - MAX_CONCURRENT_INGESTIONS
+      - CORS_ORIGINS
+      - DEFAULT_WORKSPACE
     volumes:
       - ./ai-service/data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   backend:
     build: ./backend
-    ports:
-      - "8000:8000"
     environment:
       - AI_SERVICE_URL=http://ai-service:8001
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - CORS_ORIGINS
+      - AUTH_REQUIRED
+      - WORKSPACE_API_KEYS
+      - GATEWAY_USERS
+      - DEMO_WORKSPACES
+      - SESSION_TTL_SECONDS
+      - SESSION_COOKIE_SECURE
+      - MAX_UPLOAD_SIZE_MB
+      - AI_REQUEST_TIMEOUT_SECONDS
+      - GATEWAY_REQUESTS_PER_MINUTE
+      - GATEWAY_USER_REQUESTS_PER_MINUTE
+      - LOGIN_ATTEMPTS_PER_MINUTE
     depends_on:
-      - ai-service
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   frontend:
     build: ./frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy

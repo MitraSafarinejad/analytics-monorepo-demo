@@ -1,18 +1,24 @@
 import re
 from typing import Any
 from app.database import get_connection, normalize_workspace_id
+from app.text_normalization import normalize_search_text
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "what", "how", "are", "was",
     "were", "have", "has", "about", "into", "over", "show", "give", "tell", "last",
-    "از", "به", "در", "با", "برای", "که", "این", "آن", "است", "را", "های", "می", "شود",
+    "از", "به", "در", "با", "برای", "که", "این", "آن", "است", "را", "های", "ها", "می", "شود",
 }
 
 
 def _tokenize(query: str) -> list[str]:
-    tokens = re.findall(r"[A-Za-z0-9_\u0600-\u06FF]+", query.lower())
+    tokens = re.findall(r"[^\W_]+", normalize_search_text(query))
+    for index, token in enumerate(tokens):
+        for suffix in ("های", "ها"):
+            if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+                tokens[index] = token[:-len(suffix)]
+                break
     filtered = [t for t in tokens if len(t) >= 2 and t not in STOPWORDS]
-    return filtered or [t for t in tokens if len(t) >= 1]
+    return list(dict.fromkeys(filtered or [t for t in tokens if t not in STOPWORDS]))[:12]
 
 
 def search_knowledge_chunks(
@@ -21,6 +27,7 @@ def search_knowledge_chunks(
     top_k: int = 4,
 ) -> list[dict[str, Any]]:
     ws = normalize_workspace_id(workspace_id)
+    top_k = min(max(top_k, 1), 8)
     tokens = _tokenize(query)
     if not tokens:
         return []
@@ -28,12 +35,13 @@ def search_knowledge_chunks(
     # Build a safe FTS5 OR query so multi-word natural language questions rank by BM25
     fts_query = " OR ".join(f'"{t}"' for t in tokens[:12])
 
-    conn = get_connection(read_only=False)
+    conn = get_connection(read_only=True)
     try:
         rows = conn.execute(
             """
             SELECT
                 c.id AS chunk_id,
+                c.document_id,
                 c.filename,
                 c.chunk_index,
                 c.content,
@@ -43,54 +51,52 @@ def search_knowledge_chunks(
             WHERE _meta_kb_chunks_fts MATCH ?
               AND _meta_kb_chunks_fts.workspace_id = ?
               AND c.workspace_id = ?
-            ORDER BY bm25_score ASC
+            ORDER BY bm25_score ASC, c.id ASC
             LIMIT ?
             """,
-            (fts_query, ws, ws, top_k),
+            (fts_query, ws, ws, top_k * 8),
         ).fetchall()
 
         if rows:
-            return [
-                {
-                    "chunk_id": r["chunk_id"],
-                    "filename": r["filename"],
-                    "chunk_index": r["chunk_index"],
-                    "content": r["content"],
-                    "score": round(abs(float(r["bm25_score"])), 4),
-                    "match_method": "fts5_bm25",
-                }
-                for r in rows
-            ]
+            return _rank_passages(rows, tokens, top_k, fts=True)
 
         # Fallback: lightweight substring overlap for partial tokens/morphology
         all_chunks = conn.execute(
             """
-            SELECT id AS chunk_id, filename, chunk_index, content
+            SELECT id AS chunk_id, document_id, filename, chunk_index, content
             FROM _meta_kb_chunks
             WHERE workspace_id = ?
             """,
             (ws,),
-        ).fetchall()
-
-        scored: list[tuple[int, dict[str, Any]]] = []
-        for row in all_chunks:
-            text_lower = row["content"].lower()
-            hits = sum(1 for t in tokens if t in text_lower)
-            if hits > 0:
-                scored.append(
-                    (
-                        hits,
-                        {
-                            "chunk_id": row["chunk_id"],
-                            "filename": row["filename"],
-                            "chunk_index": row["chunk_index"],
-                            "content": row["content"],
-                            "score": float(hits),
-                            "match_method": "keyword_fallback",
-                        },
-                    )
-                )
-        scored.sort(key=lambda item: item[0], reverse=True)
-        return [item[1] for item in scored[:top_k]]
+        )
+        return _rank_passages(all_chunks, tokens, top_k, fts=False)
     finally:
         conn.close()
+
+
+def _rank_passages(rows, tokens: list[str], top_k: int, fts: bool) -> list[dict[str, Any]]:
+    ranked: list[tuple[tuple[int, float], dict[str, Any], str]] = []
+    for row in rows:
+        normalized = normalize_search_text(row["content"])
+        terms = set(re.findall(r"[^\W_]+", normalized))
+        hits = sum(token in terms if fts else token in normalized for token in tokens)
+        if not hits:
+            continue
+        score = abs(float(row["bm25_score"])) if fts else float(hits)
+        if any(item[2] == normalized for item in ranked):
+            continue
+        passage = {
+            "chunk_id": row["chunk_id"], "document_id": row["document_id"],
+            "filename": row["filename"], "chunk_index": row["chunk_index"],
+            "source": f'{row["filename"]}#chunk={row["chunk_index"] + 1}',
+            "content": row["content"], "score": round(score, 4),
+            "match_method": "fts5_bm25" if fts else "keyword_fallback",
+        }
+        ranked.append(((hits, score), passage, normalized))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        del ranked[top_k:]
+    if not ranked:
+        return []
+    # Prefer strong multi-term matches over isolated incidental terms.
+    minimum_hits = 2 if ranked[0][0][0] >= 3 else 1
+    return [passage for (hits, _), passage, _ in ranked if hits >= minimum_hits]

@@ -1,18 +1,24 @@
 import io
+import csv
 import json
 import re
 import warnings
+import math
+import zipfile
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from openpyxl import load_workbook
 from pypdf import PdfReader
 
 from app.config import settings
 from app.database import ensure_workspace, get_connection, normalize_workspace_id, utc_now_iso
 from app.storage.local_storage import sanitize_identifier, save_uploaded_file
+from app.text_normalization import normalize_search_text
 
-ALLOWED_DATASET_EXTS = {".csv", ".xlsx", ".xls"}
+ALLOWED_DATASET_EXTS = {".csv", ".xlsx"}
 ALLOWED_KB_EXTS = {".txt", ".md", ".pdf"}
 DATE_HINT_PATTERN = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}|^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}")
 
@@ -30,34 +36,39 @@ def _validate_size(content: bytes) -> None:
 
 
 def _deduplicate_columns(raw_columns: list[Any]) -> list[str]:
-    seen: dict[str, int] = {}
+    used: set[str] = set()
     result: list[str] = []
     for idx, col in enumerate(raw_columns):
         base = sanitize_identifier(col if pd.notna(col) else f"col_{idx + 1}", fallback=f"col_{idx + 1}")
-        if base in seen:
-            seen[base] += 1
-            result.append(f"{base}_{seen[base]}")
-        else:
-            seen[base] = 1
-            result.append(base)
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base[:60 - len(str(suffix)) - 1]}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        result.append(candidate)
     return result
 
 
 def _normalize_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    df = df.dropna(how="all").copy()
+    df = df.replace("", None).dropna(how="all").copy()
     if df.empty or len(df.columns) == 0:
         raise IngestionError("Dataset contains no usable rows or columns.")
+    if len(df) > settings.max_dataset_rows or len(df.columns) > settings.max_dataset_columns or df.size > settings.max_dataset_cells:
+        raise IngestionError("Dataset exceeds the configured row or column limit.")
 
+    original_names = [str(value) if pd.notna(value) else "" for value in df.columns]
     df.columns = _deduplicate_columns(list(df.columns))
     profiles: list[dict[str, Any]] = []
 
-    for col in df.columns:
+    for col, original_name in zip(df.columns, original_names):
         series = df[col]
         semantic_type = "text"
+        notices: list[str] = []
 
         # Convert native datetime columns to ISO strings for reliable SQLite queries
-        if pd.api.types.is_datetime64_any_dtype(series):
-            df[col] = series.dt.strftime("%Y-%m-%d")
+        if pd.api.types.is_datetime64_any_dtype(series) or all(isinstance(v, (date, datetime)) for v in series.dropna()) and not series.dropna().empty:
+            df[col] = series.map(lambda v: None if pd.isna(v) else v.isoformat())
             semantic_type = "date"
         elif pd.api.types.is_bool_dtype(series):
             semantic_type = "boolean"
@@ -70,15 +81,46 @@ def _normalize_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict[str,
             if not non_null.empty:
                 sample_str = non_null.head(50)
                 date_matches = sample_str.apply(lambda v: bool(DATE_HINT_PATTERN.match(v))).mean()
-                if date_matches >= 0.8 or "date" in col or "time" in col:
+                is_identifier = (
+                    col in {"id", "sku", "zip", "postal_code", "phone", "code", "شناسه", "کد", "شماره"}
+                    or col.endswith(("_id", "_code", "_sku", "_شناسه", "_کد", "_شماره"))
+                    or col.startswith(("شناسه_", "کد_", "شماره_"))
+                )
+                has_leading_zero = non_null.str.match(r"^[+-]?[0۰٠]\d+$").any()
+                if is_identifier or has_leading_zero:
+                    semantic_type = "identifier"
+                    df[col] = series.map(lambda v: None if pd.isna(v) else str(v))
+                elif date_matches >= 0.8 or "date" in col or "time" in col:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
                         parsed = pd.to_datetime(non_null, errors="coerce", format="mixed")
-                    if parsed.notna().mean() >= 0.85:
-                        full_parsed = pd.to_datetime(series, errors="coerce", format="mixed")
-                        df[col] = full_parsed.dt.strftime("%Y-%m-%d")
+                    # Ambiguous day/month values and invalid dates stay intact.
+                    iso_dates = non_null.str.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}$").all()
+                    if parsed.notna().all() and iso_dates:
+                        df[col] = pd.to_datetime(series, errors="coerce", format="mixed").dt.strftime("%Y-%m-%d")
                         semantic_type = "date"
+                    else:
+                        notices.append("Date-like values were preserved as text because their format or validity is inconsistent.")
+                elif non_null.str.fullmatch(r"[+-]?\d+").all():
+                    integers = non_null.map(int)
+                    if all(-(2**63) <= value < 2**63 for value in integers):
+                        df[col] = integers.astype("Int64").reindex(series.index)
+                        semantic_type = "numeric"
+                    else:
+                        notices.append("Large integers were preserved as text to avoid overflow.")
+                elif non_null.str.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?").all():
+                    numbers = pd.to_numeric(non_null, errors="coerce")
+                    if numbers.notna().all() and all(math.isfinite(value) for value in numbers):
+                        df[col] = numbers.reindex(series.index)
+                        semantic_type = "numeric"
+                    else:
+                        notices.append("Non-finite or out-of-range numeric values were preserved as text.")
+                elif non_null.str.lower().isin({"true", "false"}).all():
+                    df[col] = non_null.str.lower().map({"true": True, "false": False}).astype("boolean").reindex(series.index)
+                    semantic_type = "boolean"
 
+        if semantic_type in {"text", "identifier"}:
+            df[col] = df[col].map(lambda v: None if pd.isna(v) else str(v))
         col_series = df[col]
         non_null_vals = col_series.dropna()
         distinct_count = int(non_null_vals.nunique())
@@ -91,12 +133,14 @@ def _normalize_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict[str,
             "REAL"
             if pd.api.types.is_float_dtype(col_series)
             else "INTEGER"
-            if pd.api.types.is_integer_dtype(col_series)
+            if pd.api.types.is_integer_dtype(col_series) or pd.api.types.is_bool_dtype(col_series)
             else "TEXT"
         )
 
         profile: dict[str, Any] = {
             "name": col,
+            "original_name": original_name,
+            "warnings": notices,
             "sqlite_type": sqlite_type,
             "semantic_type": semantic_type,
             "null_count": null_count,
@@ -105,8 +149,8 @@ def _normalize_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict[str,
         }
 
         if semantic_type == "numeric" and not non_null_vals.empty:
-            profile["min"] = round(float(non_null_vals.min()), 4)
-            profile["max"] = round(float(non_null_vals.max()), 4)
+            profile["min"] = int(non_null_vals.min()) if sqlite_type == "INTEGER" else float(non_null_vals.min())
+            profile["max"] = int(non_null_vals.max()) if sqlite_type == "INTEGER" else float(non_null_vals.max())
         elif semantic_type == "date" and not non_null_vals.empty:
             profile["min"] = str(non_null_vals.min())
             profile["max"] = str(non_null_vals.max())
@@ -134,12 +178,42 @@ def _generate_unique_table_name(conn, workspace_id: str, filename: str) -> str:
         suffix += 1
 
 
+def _read_xlsx(content: bytes) -> pd.DataFrame:
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        if sum(item.file_size for item in archive.infolist()) > settings.max_upload_size_mb * 5 * 1024 * 1024:
+            raise IngestionError("Expanded Excel file exceeds the permitted size.")
+    workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    try:
+        sheet = workbook.worksheets[0]
+        if sheet.max_column and sheet.max_column > settings.max_dataset_columns:
+            raise IngestionError("Dataset exceeds the configured column limit.")
+        records = []
+        for index, row in enumerate(sheet.iter_rows()):
+            if index > settings.max_dataset_rows or len(row) > settings.max_dataset_columns or index * len(row) > settings.max_dataset_cells:
+                raise IngestionError("Dataset exceeds the configured row or column limit.")
+            values = []
+            for cell in row:
+                value = cell.value
+                # Excel stores zero-padded identifiers as numbers plus a display format.
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    fmt = getattr(cell, "number_format", "")
+                    if fmt and re.fullmatch(r"0{2,}", fmt):
+                        value = str(value).zfill(len(fmt))
+                values.append(value)
+            records.append(values)
+        return pd.DataFrame(records, dtype=object)
+    finally:
+        workbook.close()
+
+
 def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
     ws = ensure_workspace(workspace_id)
     _validate_size(content)
 
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_DATASET_EXTS:
+        if ext == ".xls":
+            raise IngestionError("Legacy XLS is unsupported. Save the workbook as XLSX or CSV and upload it again.")
         raise IngestionError(f"Unsupported dataset format '{ext}'. Allowed: CSV, XLSX.")
 
     try:
@@ -147,26 +221,47 @@ def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = Non
             df = None
             for encoding in ("utf-8-sig", "utf-8", "latin-1"):
                 try:
-                    df = pd.read_csv(io.BytesIO(content), encoding=encoding)
+                    with io.TextIOWrapper(io.BytesIO(content), encoding=encoding, newline="") as text_stream:
+                        header = next((row for row in csv.reader(text_stream) if row), [])
+                    if not header or len(header) > settings.max_dataset_columns:
+                        raise IngestionError("Dataset exceeds the configured column limit or has no header.")
+                    max_rows = min(settings.max_dataset_rows, settings.max_dataset_cells // len(header))
+                    df = pd.read_csv(io.BytesIO(content), encoding=encoding, header=None, dtype=str,
+                                     keep_default_na=False, na_values=[""], nrows=max_rows + 2)
+                    if len(df) > max_rows + 1:
+                        raise IngestionError("Dataset exceeds the configured row or column limit.")
                     break
                 except UnicodeDecodeError:
                     continue
             if df is None:
                 raise IngestionError("Could not decode CSV file with supported encodings.")
         else:
-            df = pd.read_excel(io.BytesIO(content), engine="openpyxl")
+            df = _read_xlsx(content)
     except IngestionError:
         raise
     except Exception as exc:
         raise IngestionError(f"Failed to parse structured file: {exc}") from exc
 
+    if df.empty:
+        raise IngestionError("Dataset contains no usable rows or columns.")
+    headers = df.iloc[0].tolist()
+    df = df.iloc[1:].copy()
+    df.columns = headers
     df, column_profiles = _normalize_dataframe(df)
-    stored_path = save_uploaded_file(ws, "datasets", filename, content)
-
     conn = get_connection(read_only=False)
+    stored_path = None
     try:
+        stored_path = save_uploaded_file(ws, "datasets", filename, content)
+        conn.execute("BEGIN IMMEDIATE")
         table_name = _generate_unique_table_name(conn, ws, filename)
-        df.to_sql(table_name, conn, if_exists="fail", index=False)
+        definitions = ", ".join(f'"{p["name"]}" {p["sqlite_type"]}' for p in column_profiles)
+        placeholders = ", ".join("?" for _ in column_profiles)
+        conn.execute(f'CREATE TABLE "{table_name}" ({definitions})')
+        conn.executemany(
+            f'INSERT INTO "{table_name}" VALUES ({placeholders})',
+            (tuple(None if pd.isna(v) else v.item() if hasattr(v, "item") else v for v in row)
+             for row in df.itertuples(index=False, name=None)),
+        )
 
         created_at = utc_now_iso()
         cursor = conn.execute(
@@ -190,6 +285,11 @@ def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = Non
         )
         conn.commit()
         dataset_id = cursor.lastrowid
+    except Exception:
+        conn.rollback()
+        if stored_path is not None:
+            stored_path.unlink(missing_ok=True)
+        raise
     finally:
         conn.close()
 
@@ -223,10 +323,14 @@ def _extract_text(filename: str, content: bytes) -> tuple[str, str]:
     try:
         reader = PdfReader(io.BytesIO(content))
         pages = []
+        char_count = 0
         for idx, page in enumerate(reader.pages, start=1):
             page_text = (page.extract_text() or "").strip()
             if page_text:
                 pages.append(f"[Page {idx}]\n{page_text}")
+                char_count += len(pages[-1])
+                if char_count > settings.max_document_chars:
+                    raise IngestionError("Extracted document exceeds the permitted character limit.")
         full_text = "\n\n".join(pages).strip()
         return full_text, "pdf"
     except Exception as exc:
@@ -234,34 +338,29 @@ def _extract_text(filename: str, content: bytes) -> tuple[str, str]:
 
 
 def _chunk_text(text: str, chunk_size: int = 750, overlap: int = 120) -> list[str]:
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    if chunk_size <= 0 or not 0 <= overlap < chunk_size:
+        raise ValueError("Chunk overlap must be smaller than chunk size.")
     chunks: list[str] = []
-    current = ""
-
-    for para in paragraphs:
-        if len(para) > chunk_size:
-            if current:
-                chunks.append(current.strip())
-                current = ""
-            start = 0
-            while start < len(para):
-                end = min(len(para), start + chunk_size)
-                chunks.append(para[start:end].strip())
-                if end == len(para):
-                    break
-                start = max(0, end - overlap)
-        elif len(current) + len(para) + 2 <= chunk_size:
-            current = f"{current}\n\n{para}".strip()
-        else:
-            if current:
-                chunks.append(current.strip())
-            tail = current[-overlap:] if overlap and len(current) > overlap else ""
-            current = f"{tail}\n\n{para}".strip() if tail else para
-
-    if current:
-        chunks.append(current.strip())
-
-    return [c for c in chunks if c]
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + chunk_size)
+        if end < len(text):
+            minimum = start + max(overlap + 1, chunk_size // 2)
+            boundary = text.rfind("\n\n", minimum, end)
+            if boundary < minimum:
+                boundary = max(text.rfind("\n", minimum, end), text.rfind(" ", minimum, end))
+            if boundary >= minimum:
+                end = boundary
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        if end == len(text):
+            break
+        start = max(start + 1, end - overlap)
+        boundary = text.find(" ", start, min(end, start + 40))
+        if boundary >= start:
+            start = boundary + 1
+    return chunks
 
 
 def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
@@ -271,12 +370,14 @@ def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str |
     text, file_type = _extract_text(filename, content)
     if not text:
         raise IngestionError("No readable text could be extracted from this document.")
+    if len(text) > settings.max_document_chars:
+        raise IngestionError("Extracted document exceeds the permitted character limit.")
 
     chunks = _chunk_text(text)
-    stored_path = save_uploaded_file(ws, "knowledge_base", filename, content)
-
     conn = get_connection(read_only=False)
+    stored_path = None
     try:
+        stored_path = save_uploaded_file(ws, "knowledge_base", filename, content)
         created_at = utc_now_iso()
         cur = conn.execute(
             """
@@ -304,10 +405,15 @@ def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str |
                 INSERT INTO _meta_kb_chunks_fts (content, filename, workspace_id, chunk_id)
                 VALUES (?, ?, ?, ?)
                 """,
-                (chunk, filename, ws, str(chunk_id)),
+                (normalize_search_text(chunk), filename, ws, str(chunk_id)),
             )
 
         conn.commit()
+    except Exception:
+        conn.rollback()
+        if stored_path is not None:
+            stored_path.unlink(missing_ok=True)
+        raise
     finally:
         conn.close()
 
@@ -325,7 +431,7 @@ def ingest_knowledge_document(filename: str, content: bytes, workspace_id: str |
 
 def list_datasets(workspace_id: str | None = None) -> list[dict[str, Any]]:
     ws = normalize_workspace_id(workspace_id)
-    conn = get_connection(read_only=False)
+    conn = get_connection(read_only=True)
     try:
         rows = conn.execute(
             """
@@ -357,7 +463,7 @@ def list_datasets(workspace_id: str | None = None) -> list[dict[str, Any]]:
 
 def list_kb_documents(workspace_id: str | None = None) -> list[dict[str, Any]]:
     ws = normalize_workspace_id(workspace_id)
-    conn = get_connection(read_only=False)
+    conn = get_connection(read_only=True)
     try:
         rows = conn.execute(
             """

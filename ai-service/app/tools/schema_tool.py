@@ -1,27 +1,36 @@
 from typing import Any
+from itertools import combinations
+import logging
 from app.database import get_connection, normalize_workspace_id
 from app.services.ingestion_service import list_datasets
 
 
+logger = logging.getLogger(__name__)
+
+
 def _detect_potential_joins(datasets: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Detect columns that share joinable names across multiple tables (e.g., customer_id, product_id)."""
-    col_to_tables: dict[str, list[str]] = {}
+    col_to_tables: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
     for ds in datasets:
-        table = ds["table_name"]
         for col in ds["columns"]:
             name = col["name"].lower()
             if name.endswith("_id") or name in {"id", "sku", "email", "region", "date", "order_date"}:
-                col_to_tables.setdefault(name, []).append(table)
+                col_to_tables.setdefault(name, []).append((ds, col))
 
     joins: list[dict[str, str]] = []
     for col_name, tables in col_to_tables.items():
-        if len(tables) >= 2:
-            for i in range(len(tables) - 1):
+        for (left, left_col), (right, right_col) in combinations(tables, 2):
+            if left_col.get("sqlite_type") != right_col.get("sqlite_type"):
+                continue
+            left_unique = left_col.get("distinct_count") == left["row_count"] and left["row_count"] > 0
+            right_unique = right_col.get("distinct_count") == right["row_count"] and right["row_count"] > 0
+            if left_unique or right_unique:
                 joins.append(
                     {
-                        "left_table": tables[i],
-                        "right_table": tables[i + 1],
+                        "left_table": left["table_name"],
+                        "right_table": right["table_name"],
                         "column": col_name,
+                        "cardinality": "one_to_one" if left_unique and right_unique else "one_to_many" if left_unique else "many_to_one",
                     }
                 )
     return joins
@@ -30,9 +39,15 @@ def _detect_potential_joins(datasets: list[dict[str, Any]]) -> list[dict[str, st
 def get_database_schema(
     workspace_id: str = "default",
     include_sample_rows: bool = True,
+    table_names: list[str] | None = None,
 ) -> dict[str, Any]:
     workspace_id = normalize_workspace_id(workspace_id)
     datasets = list_datasets(workspace_id)
+    if table_names is not None:
+        requested = {name.casefold() for name in table_names}
+        datasets = [ds for ds in datasets if ds["table_name"].casefold() in requested]
+        if len(datasets) != len(requested):
+            return {"status": "error", "error": "One or more requested tables are unavailable in this workspace."}
     if not datasets:
         return {
             "status": "empty",
@@ -53,6 +68,7 @@ def get_database_schema(
                     rows = conn.execute(f'SELECT * FROM "{table_name}" LIMIT 3').fetchall()
                     sample_rows = [dict(r) for r in rows]
                 except Exception:
+                    logger.warning("Could not read schema sample", extra={"table_name": table_name})
                     sample_rows = []
 
             tables_info.append(

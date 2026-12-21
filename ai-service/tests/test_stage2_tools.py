@@ -128,7 +128,7 @@ def test_safe_cte_resolution_and_count(seeded_workspace, sql):
 ])
 def test_sqlite_authorizer_blocks_reads_even_if_ast_validation_is_bypassed(seeded_workspace, monkeypatch, sql):
     allowed_tables = query_tool._get_allowed_tables("default")
-    monkeypatch.setattr(query_tool, "_validate_and_rewrite_sql", lambda *args: (sql, allowed_tables))
+    monkeypatch.setattr(query_tool, "_validate_and_rewrite_sql", lambda *args: (sql, allowed_tables, False))
     res = execute_sql_query(sql)
     assert res["status"] == "error"
     assert res["error_type"] == "security_or_validation"
@@ -237,6 +237,24 @@ def test_smart_charts_pivot_and_doughnut_rollup():
     assert pie_res["chart_config"]["data"]["labels"][-1] == "Other"
 
 
+def test_chart_missing_values_and_overflow_series():
+    rows = [{"month": "July", "region": "A", "value": None}, {"month": "August", "region": "B", "value": 2}]
+    result = build_chart_config(rows, "line", "Values", "month", ["value"], "region")
+    assert result["status"] == "success"
+    assert result["chart_config"]["data"]["datasets"][0]["data"] == [None, None]
+    assert result["chart_config"]["data"]["datasets"][1]["data"] == [None, 2]
+    too_many = [{"month": "July", "region": str(i), "value": i} for i in range(9)]
+    assert build_chart_config(too_many, "line", "Values", "month", ["value"], "region")["status"] == "error"
+    duplicate = [{"month": "July", "region": "A", "value": 1}] * 2
+    assert build_chart_config(duplicate, "line", "Values", "month", ["value"], "region")["status"] == "error"
+
+
+def test_join_detection_avoids_many_to_many(seeded_workspace):
+    ingest_dataset("shipments.csv", b"region,value\nNorth,1\nNorth,2\nSouth,3\n")
+    result = get_database_schema()
+    assert not any(j["column"] == "region" for j in result["potential_joins"])
+
+
 def test_verification_tool_grounding(seeded_workspace):
     sql_res = execute_sql_query(
         "SELECT SUM(revenue) AS net_revenue FROM orders WHERE status = 'completed'",
@@ -288,3 +306,74 @@ def test_verification_still_flags_unsupported_percent_and_abbreviation():
     )
     assert res["grounded"] is False
     assert len(res["warnings"]) >= 1
+
+
+@pytest.mark.parametrize("answer", ["Revenue is 7.", "Revenue is 2025.", "Revenue is 101.", "Revenue is 200 and profit is 100."])
+def test_verification_checks_small_numbers_years_and_metric_association(answer):
+    results = [{"status": "success", "rows": [{"revenue": 100, "profit": 200}]}]
+    assert not verify_grounded_answer(answer, results, [])["grounded"]
+
+
+def test_persian_numeric_grounding():
+    results = _percent_and_abbrev_sql_results()
+    answer = "رشد ۱۵٫۲٪، درآمد ۷۸٫۲ هزار و تعداد سفارش‌ها ۲۸٬۵۰۰ است."
+    assert verify_grounded_answer(answer, results, [])["grounded"]
+    assert not verify_grounded_answer("رشد ۷٫۵٪", results, [])["grounded"]
+    many_metrics = [{"status": "success", "rows": [{"net_revenue": 292558.96, "order_count": 160}]}]
+    assert verify_grounded_answer("درآمد خالص کل سفارش‌ها: ۲۹۲٬۵۵۸٫۹۶ و تعداد سفارش‌ها: ۱۶۰", many_metrics, [])["grounded"]
+
+
+def test_kb_only_answer_and_missing_evidence():
+    passages = [{"content": "The target margin is 55%."}]
+    assert verify_grounded_answer("Target margin is 55%.", [], passages)["grounded"]
+    assert not verify_grounded_answer("Target margin is 45%.", [], passages)["grounded"]
+    assert not verify_grounded_answer("Revenue is 55%.", [], passages)["grounded"]
+    assert not verify_grounded_answer("Revenue is 900000.", [], [])["grounded"]
+
+
+def test_date_claims_are_linked_to_rows():
+    results = [{"status": "success", "rows": [{"month": "2026-07", "revenue": 100}, {"month": "2026-08", "revenue": 200}]}]
+    assert verify_grounded_answer("Revenue is 100 in 2026-07.", results, [])["grounded"]
+    assert not verify_grounded_answer("Revenue is 200 in 2026-07.", results, [])["grounded"]
+    assert not verify_grounded_answer("Revenue is 200 in 2026-09.", results, [])["grounded"]
+    assert verify_grounded_answer("Revenue was 100 in July 2026.", results, [])["grounded"]
+    assert not verify_grounded_answer("Revenue was 2026.", results, [])["grounded"]
+
+
+def test_grounding_completed_orders_and_document_citations():
+    result = {"status": "success", "rows": [{"month": "2026-10", "net_revenue": 22867.24, "completed_order_count": 21}]}
+    passages = [{"filename": "rules.md", "chunk_index": 0, "source": "rules.md#chunk=1", "content": "## 1. Net Revenue\nExclude refunded orders."}]
+    answer = "Net Revenue dropped to $22,867.24 (21 completed orders) in October 2026.\nSource: rules.md (Chunk 1, \"1. Net Revenue\")."
+    assert verify_grounded_answer(answer, [result], passages, True)["grounded"]
+
+
+def test_limited_rows_do_not_supply_full_totals(seeded_workspace):
+    result = execute_sql_query("SELECT revenue FROM orders ORDER BY revenue DESC LIMIT 2")
+    assert result["result_limited"] is True
+    assert result["numeric_summary"] == {}
+    assert not verify_grounded_answer("Total revenue is 2700.", [result], [])["grounded"]
+    capped = execute_sql_query("SELECT revenue FROM orders ORDER BY revenue DESC", row_limit=2)
+    assert capped["truncated"] and capped["result_limited"]
+    assert capped["numeric_summary"] == {}
+    nested = execute_sql_query("SELECT revenue FROM (SELECT revenue FROM orders ORDER BY revenue DESC LIMIT 2)")
+    assert nested["result_limited"] and nested["numeric_summary"] == {}
+    aggregate = execute_sql_query("SELECT SUM(revenue) AS total_revenue FROM orders")
+    assert verify_grounded_answer("Total revenue is 4200.", [aggregate], [])["grounded"]
+
+
+def test_null_metrics_and_percentage_units():
+    results = [{"status": "success", "rows": [{"revenue": None, "profit": 200}]}]
+    assert not verify_grounded_answer("Revenue is 200.", results, [])["grounded"]
+    assert not verify_grounded_answer("Profit is 200%.", results, [])["grounded"]
+    assert not verify_grounded_answer("Profit is 200.", [{"status": "success", "rows": [{"revenue": 200}]}], [])["grounded"]
+
+
+def test_numeric_summary_preserves_large_integers(seeded_workspace):
+    result = execute_sql_query("SELECT 9007199254740993 AS amount FROM orders")
+    assert result["numeric_summary"]["amount"]["sum"] == 36028797018963972
+
+
+def test_query_rejects_ambiguous_result_columns(seeded_workspace):
+    result = execute_sql_query("SELECT order_id AS x, revenue AS X FROM orders")
+    assert result["status"] == "error"
+    assert "unique" in result["error"]

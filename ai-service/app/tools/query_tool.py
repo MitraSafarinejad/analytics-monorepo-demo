@@ -1,3 +1,4 @@
+import math
 import sqlite3
 import time
 from typing import Any
@@ -98,11 +99,11 @@ def validate_and_rewrite_sql(
     except WorkspaceIDError as exc:
         raise SQLSecurityError(str(exc)) from exc
     limit = _effective_row_limit(row_limit)
-    safe_sql, _ = _validate_and_rewrite_sql(sql, workspace_id, limit)
+    safe_sql, _, _ = _validate_and_rewrite_sql(sql, workspace_id, limit)
     return safe_sql
 
 
-def _validate_and_rewrite_sql(sql: str, workspace_id: str, limit: int) -> tuple[str, set[str]]:
+def _validate_and_rewrite_sql(sql: str, workspace_id: str, limit: int) -> tuple[str, set[str], bool]:
     if not sql or not sql.strip():
         raise SQLSecurityError("SQL query is empty.")
     if len(sql) > MAX_SQL_CHARS:
@@ -153,6 +154,7 @@ def _validate_and_rewrite_sql(sql: str, workspace_id: str, limit: int) -> tuple[
 
     # Enforce row limit cap safely at the AST level
     limit_node = parsed.args.get("limit")
+    explicitly_limited = next(parsed.find_all(exp.Limit, exp.Offset), None) is not None
     if limit_node is None:
         parsed = parsed.limit(limit)
     else:
@@ -168,31 +170,32 @@ def _validate_and_rewrite_sql(sql: str, workspace_id: str, limit: int) -> tuple[
     generator = SQLite().generator()
     generator.SUPPORTS_TABLE_ALIAS_COLUMNS = True
     try:
-        return generator.generate(parsed), allowed_tables
+        return generator.generate(parsed), allowed_tables, explicitly_limited
     except Exception as exc:
         raise SQLSecurityError("SQL query could not be rewritten safely.") from exc
 
 
-def _compute_numeric_summary(columns: list[str], rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
-    """Pre-compute exact aggregates so the LLM never miscalculates sums or averages."""
-    summary: dict[str, dict[str, float]] = {}
+def _compute_numeric_summary(columns: list[str], rows: list[dict[str, Any]]) -> dict[str, dict[str, int | float]]:
+    """Compute descriptive statistics for complete query results."""
+    summary: dict[str, dict[str, int | float]] = {}
     if not rows:
         return summary
 
     for col in columns:
-        nums = [
-            float(r[col])
-            for r in rows
-            if isinstance(r.get(col), (int, float)) and not isinstance(r.get(col), bool)
-        ]
-        if nums and len(nums) >= max(1, len(rows) // 2):
-            summary[col] = {
-                "sum": round(sum(nums), 4),
-                "avg": round(sum(nums) / len(nums), 4),
-                "min": round(min(nums), 4),
-                "max": round(max(nums), 4),
-                "count": len(nums),
-            }
+        nums = [r[col] for r in rows if r.get(col) is not None]
+        if not nums or not all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) for n in nums):
+            continue
+        try:
+            total = sum(nums) if all(isinstance(n, int) for n in nums) else math.fsum(nums)
+        except OverflowError:
+            continue
+        summary[col] = {
+            "sum": total,
+            "avg": total / len(nums),
+            "min": min(nums),
+            "max": max(nums),
+            "count": len(nums),
+        }
     return summary
 
 
@@ -200,11 +203,12 @@ def execute_sql_query(
     sql: str,
     workspace_id: str = "default",
     row_limit: int | None = None,
+    timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     try:
         workspace_id = normalize_workspace_id(workspace_id)
         limit = _effective_row_limit(row_limit)
-        safe_sql, allowed_tables = _validate_and_rewrite_sql(sql, workspace_id, limit)
+        safe_sql, allowed_tables, explicitly_limited = _validate_and_rewrite_sql(sql, workspace_id, limit)
     except (SQLSecurityError, WorkspaceIDError) as exc:
         return {
             "status": "error",
@@ -230,15 +234,21 @@ def execute_sql_query(
 
     conn = get_connection(read_only=True)
     try:
+        timeout = min(settings.sql_query_timeout_seconds, max(0.001, timeout_seconds)) if timeout_seconds is not None else settings.sql_query_timeout_seconds
         conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, settings.sql_max_value_bytes)
-        conn.execute(f"PRAGMA busy_timeout = {max(1, int(settings.sql_query_timeout_seconds * 1000))}")
+        conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout * 1000))}")
         conn.set_authorizer(authorize)
-        deadline = time.monotonic() + settings.sql_query_timeout_seconds
+        deadline = time.monotonic() + timeout
         conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         cursor = conn.execute(safe_sql)
         columns = [desc[0] for desc in (cursor.description or [])]
+        if len({col.casefold() for col in columns}) != len(columns):
+            raise ValueError("Result column names must be unique. Assign distinct SQL aliases.")
         raw_rows = cursor.fetchall()
         rows = [dict(r) for r in raw_rows]
+        if any(isinstance(value, bytes) or isinstance(value, float) and not math.isfinite(value)
+               for row in rows for value in row.values()):
+            raise ValueError("Result contains binary or non-finite values. Cast or filter them in SQL.")
     except Exception as exc:
         error_code = getattr(exc, "sqlite_errorcode", None)
         error_type = "execution_error"
@@ -248,7 +258,7 @@ def execute_sql_query(
             message = "SQL query attempted to access a restricted table, function or operation."
         elif error_code == sqlite3.SQLITE_INTERRUPT:
             error_type = "query_timeout"
-            message = f"SQL query exceeded the {settings.sql_query_timeout_seconds:g}-second execution timeout."
+            message = f"SQL query exceeded the {timeout:g}-second execution timeout."
         elif error_code == sqlite3.SQLITE_TOOBIG:
             error_type = "resource_limit"
             message = "SQL query exceeded the maximum permitted value or row size."
@@ -261,12 +271,17 @@ def execute_sql_query(
     finally:
         conn.close()
 
+    # Reaching the cap may mean more rows exist. Explicit LIMIT/OFFSET can also
+    # select a subset. Never offer statistics over these rows as dataset totals.
+    may_be_truncated = len(rows) >= limit
+    result_limited = explicitly_limited or may_be_truncated
     return {
         "status": "success",
         "sql": safe_sql,
         "columns": columns,
         "rows": rows,
         "row_count": len(rows),
-        "truncated": len(rows) >= limit,
-        "numeric_summary": _compute_numeric_summary(columns, rows),
+        "truncated": may_be_truncated,
+        "result_limited": result_limited,
+        "numeric_summary": {} if result_limited else _compute_numeric_summary(columns, rows),
     }
