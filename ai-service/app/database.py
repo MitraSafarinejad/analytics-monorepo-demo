@@ -2,6 +2,19 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from app.config import settings
+from app.text_normalization import normalize_search_text
+
+
+class WorkspaceIDError(ValueError):
+    """Raised when a workspace identifier is invalid."""
+
+
+def normalize_workspace_id(workspace_id: str | None = None) -> str:
+    value = settings.default_workspace if workspace_id is None else workspace_id
+    normalized = value.lower()
+    if not normalized or any(not (c.isalnum() or c in ("_", "-")) for c in normalized):
+        raise WorkspaceIDError("Workspace ID must contain only letters, numbers, underscores, or hyphens.")
+    return normalized
 
 
 def utc_now_iso() -> str:
@@ -20,13 +33,13 @@ def get_connection(read_only: bool = False, db_path: Path | None = None) -> sqli
     conn.row_factory = sqlite3.Row
     if not read_only:
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
     return conn
 
 
 def init_db(db_path: Path | None = None) -> None:
     conn = get_connection(read_only=False, db_path=db_path)
     try:
+        conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS _meta_workspaces (
@@ -79,22 +92,35 @@ def init_db(db_path: Path | None = None) -> None:
                 chunk_id UNINDEXED,
                 tokenize='unicode61'
             );
+            CREATE INDEX IF NOT EXISTS _meta_datasets_workspace ON _meta_datasets(workspace_id);
+            CREATE INDEX IF NOT EXISTS _meta_documents_workspace ON _meta_kb_documents(workspace_id);
+            CREATE INDEX IF NOT EXISTS _meta_chunks_workspace ON _meta_kb_chunks(workspace_id);
+            CREATE TABLE IF NOT EXISTS _meta_migrations (name TEXT PRIMARY KEY);
             """
         )
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM _meta_migrations WHERE name = 'normalized_fts_v1'").fetchone():
+            conn.execute("DELETE FROM _meta_kb_chunks_fts")
+            chunks = conn.execute("SELECT id, content, filename, workspace_id FROM _meta_kb_chunks")
+            conn.executemany(
+                "INSERT INTO _meta_kb_chunks_fts(content, filename, workspace_id, chunk_id) VALUES (?, ?, ?, ?)",
+                ((normalize_search_text(r["content"]), r["filename"], r["workspace_id"], str(r["id"])) for r in chunks),
+            )
+            conn.execute("INSERT INTO _meta_migrations(name) VALUES ('normalized_fts_v1')")
         conn.execute(
             """
             INSERT OR IGNORE INTO _meta_workspaces (id, name, created_at)
             VALUES (?, ?, ?)
             """,
-            (settings.default_workspace, "Default Workspace", utc_now_iso()),
+            (normalize_workspace_id(), "Default Workspace", utc_now_iso()),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def ensure_workspace(workspace_id: str, db_path: Path | None = None) -> str:
-    clean_ws = "".join(c for c in workspace_id.lower() if c.isalnum() or c in ("_", "-")) or settings.default_workspace
+def ensure_workspace(workspace_id: str | None = None, db_path: Path | None = None) -> str:
+    clean_ws = normalize_workspace_id(workspace_id)
     conn = get_connection(read_only=False, db_path=db_path)
     try:
         conn.execute(

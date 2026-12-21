@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 PALETTE = [
@@ -27,7 +28,8 @@ def _to_number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -68,6 +70,8 @@ def build_chart_config(
 
     if not y_columns:
         return {"status": "error", "error": "At least one y_column must be specified."}
+    if chart_type in {"pie", "doughnut", "scatter"} and (len(y_columns) != 1 or series_column):
+        return {"status": "error", "error": "Pie, doughnut and scatter require a single y_column and no series_column."}
 
     missing_y = [c for c in y_columns if c not in available_cols]
     if missing_y:
@@ -81,6 +85,9 @@ def build_chart_config(
             "status": "error",
             "error": f"series_column '{series_column}' not found. Available columns: {available_cols}.",
         }
+    numeric_columns = y_columns + ([x_column] if chart_type == "scatter" else [])
+    if any(isinstance(row.get(col), int) and abs(row[col]) > 2**53 - 1 for row in rows for col in numeric_columns):
+        return {"status": "error", "error": "Chart values exceed JavaScript's exact integer range; scale explicitly in SQL."}
 
     x_title = x_axis_label or _pretty_label(x_column)
     y_title = y_axis_label or _pretty_label(y_columns[0])
@@ -123,7 +130,7 @@ def build_chart_config(
                 },
             },
         }
-        return {"status": "success", "chart_type": "scatter", "chart_config": config}
+        return {"status": "success", "chart_type": "scatter", "series_count": 1, "point_count": len(points), "chart_config": config}
 
     # 2. Pie / Doughnut (part-to-whole with automatic "Other" grouping if > 8 slices)
     if chart_type in {"pie", "doughnut"}:
@@ -134,6 +141,8 @@ def build_chart_config(
             if val is not None:
                 pairs.append((str(r.get(x_column, "Unknown")), val))
 
+        if not pairs or not any(v != 0 for _, v in pairs):
+            return {"status": "error", "error": "Pie charts require non-zero numeric values."}
         if any(v < 0 for _, v in pairs):
             # Negative values do not work on pie charts -> auto-upgrade to horizontal bar
             chart_type = "horizontal_bar"
@@ -141,8 +150,9 @@ def build_chart_config(
             pairs.sort(key=lambda item: item[1], reverse=True)
             if len(pairs) > 8:
                 top_items = pairs[:7]
-                other_sum = round(sum(v for _, v in pairs[7:]), 4)
-                pairs = top_items + [("Other", other_sum)]
+                other_sum = math.fsum(v for _, v in pairs[7:])
+                other_label = "Other (remaining)" if any(label == "Other" for label, _ in top_items) else "Other"
+                pairs = top_items + [(other_label, other_sum)]
 
             labels = [p[0] for p in pairs]
             values = [p[1] for p in pairs]
@@ -172,7 +182,7 @@ def build_chart_config(
                     },
                 },
             }
-            return {"status": "success", "chart_type": chart_type, "chart_config": config}
+            return {"status": "success", "chart_type": chart_type, "series_count": 1, "point_count": len(labels), "chart_config": config}
 
     # 3. Line, Bar, Horizontal Bar, Grouped Bar, Stacked Bar
     chartjs_type = "line" if chart_type == "line" else "bar"
@@ -183,28 +193,34 @@ def build_chart_config(
     labels: list[str] = []
 
     if series_column:
+        if len(y_columns) != 1:
+            return {"status": "error", "error": "A pivoted chart requires exactly one numeric y_column."}
         # Pivot long-format rows (x_column, series_column, y_columns[0]) into multi-series datasets
         y_col = y_columns[0]
         seen_x: list[str] = []
         seen_series: list[str] = []
-        lookup: dict[tuple[str, str], float] = {}
+        lookup: dict[tuple[str, str], float | None] = {}
 
         for r in rows:
             xv = str(r.get(x_column, ""))
             sv = str(r.get(series_column, "Other"))
-            yv = _to_number(r.get(y_col)) or 0.0
+            yv = _to_number(r.get(y_col))
             if xv not in seen_x:
                 seen_x.append(xv)
             if sv not in seen_series:
                 seen_series.append(sv)
-            lookup[(xv, sv)] = round(lookup.get((xv, sv), 0.0) + yv, 4)
+            if (xv, sv) in lookup:
+                return {"status": "error", "error": "Duplicate x/series values; aggregate explicitly in SQL before charting."}
+            lookup[(xv, sv)] = yv
 
         labels = seen_x
-        for idx, series_name in enumerate(seen_series[:8]):
+        if len(seen_series) > 8:
+            return {"status": "error", "error": "Chart has more than eight series; filter or group categories in SQL."}
+        for idx, series_name in enumerate(seen_series):
             color = PALETTE[idx % len(PALETTE)]
             ds_obj: dict[str, Any] = {
                 "label": series_name,
-                "data": [lookup.get((xv, series_name), 0.0) for xv in labels],
+                "data": [lookup.get((xv, series_name)) for xv in labels],
                 "backgroundColor": color["bg"],
                 "borderColor": color["border"],
                 "borderWidth": 2,
@@ -238,6 +254,9 @@ def build_chart_config(
             else:
                 ds_obj["borderRadius"] = 5
             datasets.append(ds_obj)
+
+    if not any(v is not None for dataset in datasets for v in dataset["data"]):
+        return {"status": "error", "error": "Chart requires at least one numeric value."}
 
     scales: dict[str, Any] = {
         "x": {

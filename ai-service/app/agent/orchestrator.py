@@ -1,4 +1,6 @@
 import time
+import logging
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -6,6 +8,7 @@ from google.genai import types
 
 from app.agent.prompts import build_system_prompt
 from app.config import settings
+from app.database import normalize_workspace_id
 from app.models import ChatResponse, QueryTable, TokenUsage, TraceStep
 from app.services.gemini_service import GeminiConfigError, GeminiService
 from app.services.ingestion_service import list_datasets, list_kb_documents
@@ -14,6 +17,8 @@ from app.tools.knowledge_tool import search_knowledge_base
 from app.tools.query_tool import execute_sql_query
 from app.tools.schema_tool import get_database_schema
 from app.tools.verification_tool import verify_grounded_answer
+
+logger = logging.getLogger(__name__)
 
 
 def _build_tool_declarations() -> list[types.Tool]:
@@ -53,6 +58,8 @@ def _build_tool_declarations() -> list[types.Tool]:
                         type=types.Type.BOOLEAN,
                         description="Whether to include 3 sample rows per table (default true).",
                     ),
+                    "table_names": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING),
+                                                description="Optional subset of exact workspace table names to inspect."),
                 },
             ),
         ),
@@ -150,10 +157,13 @@ def _build_tool_declarations() -> list[types.Tool]:
 @dataclass
 class AgentSessionState:
     workspace_id: str
+    deadline: float | None = None
     has_kb_documents: bool = False
     sql_results: list[dict[str, Any]] = field(default_factory=list)
     latest_success_sql: dict[str, Any] | None = None
     kb_passages: list[dict[str, Any]] = field(default_factory=list)
+    knowledge_cache: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
+    schema_cache: dict[tuple[bool, tuple[str, ...] | None], dict[str, Any]] = field(default_factory=dict)
     chart_config: dict[str, Any] | None = None
     verification: dict[str, Any] | None = None
     trace: list[TraceStep] = field(default_factory=list)
@@ -173,27 +183,38 @@ def _sanitize_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def _compact_tool_output_for_llm(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
     """Keep tool output rich for reasoning without blowing up prompt tokens."""
+    payload = result
+    def compact_row(row: dict[str, Any]) -> dict[str, Any]:
+        return {key: value[:512] + " [truncated]" if isinstance(value, str) and len(value) > 512 else value
+                for key, value in row.items()}
+
     if tool_name == "query_database" and result.get("status") == "success":
         rows = result.get("rows", [])
-        return {
+        payload = {
             "status": "success",
             "sql": result.get("sql"),
             "columns": result.get("columns", []),
             "row_count": result.get("row_count", 0),
             "truncated": result.get("truncated", False),
-            "rows": rows[:40],
+            "result_limited": result.get("result_limited", False),
+            "rows": [compact_row(row) for row in rows[:40]],
             "rows_omitted_for_context": max(0, len(rows) - 40),
             "numeric_summary": result.get("numeric_summary", {}),
         }
-    if tool_name == "create_chart" and result.get("status") == "success":
-        return {
+    elif tool_name == "get_database_schema" and result.get("status") == "success":
+        payload = {**result, "tables": [{**table, "sample_rows": [compact_row(row) for row in table.get("sample_rows", [])]}
+                                        for table in result.get("tables", [])]}
+    elif tool_name == "create_chart" and result.get("status") == "success":
+        payload = {
             "status": "success",
             "chart_type": result.get("chart_type"),
             "series_count": result.get("series_count"),
             "point_count": result.get("point_count"),
             "message": "Chart configuration successfully generated and attached to the response.",
         }
-    return result
+    if len(json.dumps(payload, ensure_ascii=False)) > settings.max_tool_context_chars:
+        return {"status": "error", "error": "Tool output exceeds the context budget. Request fewer tables or columns, or a narrower SQL query."}
+    return payload
 
 
 def _summarize_observation(tool_name: str, result: dict[str, Any]) -> str:
@@ -227,7 +248,7 @@ def _summarize_observation(tool_name: str, result: dict[str, Any]) -> str:
     if tool_name == "verify_answer":
         warnings = result.get("warnings", [])
         if not warnings:
-            return "Verified: claims grounded in executed query results."
+            return "Verified: numeric and date checks passed against available evidence."
         return f"Needs review ({len(warnings)} warning): {warnings[0][:140]}"
 
     return f"Completed with status: {status}"
@@ -286,30 +307,40 @@ class AnalyticsReActAgent:
 
         if tool_name == "search_knowledge_base":
             top_k = min(max(int(args.get("top_k", 4)), 1), 8)
-            result = search_knowledge_base(
-                query=str(args.get("query", "")),
-                workspace_id=state.workspace_id,
-                top_k=top_k,
-            )
+            query = str(args.get("query", "")).strip()
+            if not query:
+                return {"status": "error", "error": "Search query is required."}
+            key = (query.casefold(), top_k)
+            if key not in state.knowledge_cache:
+                state.knowledge_cache[key] = search_knowledge_base(query=query, workspace_id=state.workspace_id, top_k=top_k)
+            result = state.knowledge_cache[key]
             if result.get("passages"):
-                state.kb_passages.extend(result["passages"])
+                known = {p["chunk_id"] for p in state.kb_passages}
+                state.kb_passages.extend(p for p in result["passages"] if p["chunk_id"] not in known)
             return result
 
         if tool_name == "get_database_schema":
-            include_samples = bool(args.get("include_sample_rows", True))
-            return get_database_schema(
-                workspace_id=state.workspace_id,
-                include_sample_rows=include_samples,
-            )
+            include_samples = args.get("include_sample_rows", True)
+            if not isinstance(include_samples, bool):
+                return {"status": "error", "error": "include_sample_rows must be boolean."}
+            table_names = args.get("table_names")
+            if table_names is not None and (not isinstance(table_names, list) or not all(isinstance(name, str) for name in table_names)):
+                return {"status": "error", "error": "table_names must be an array of strings."}
+            key = (include_samples, tuple(table_names) if table_names is not None else None)
+            if key not in state.schema_cache:
+                state.schema_cache[key] = get_database_schema(workspace_id=state.workspace_id, include_sample_rows=include_samples, table_names=table_names)
+            return state.schema_cache[key]
 
         if tool_name == "query_database":
             result = execute_sql_query(
                 sql=str(args.get("sql", "")),
                 workspace_id=state.workspace_id,
+                timeout_seconds=max(0.001, state.deadline - time.perf_counter()) if state.deadline else None,
             )
             state.sql_results.append(result)
             if result.get("status") == "success":
                 state.latest_success_sql = result
+                state.chart_config = None
             return result
 
         if tool_name == "create_chart":
@@ -321,6 +352,8 @@ class AnalyticsReActAgent:
             y_cols = args.get("y_columns") or []
             if isinstance(y_cols, str):
                 y_cols = [y_cols]
+            if not isinstance(y_cols, list) or not all(isinstance(c, str) for c in y_cols):
+                return {"status": "error", "error": "y_columns must be a list of column names."}
             result = build_chart_config(
                 rows=state.latest_success_sql.get("rows", []),
                 chart_type=str(args.get("chart_type", "bar")),
@@ -342,20 +375,21 @@ class AnalyticsReActAgent:
                 kb_passages=state.kb_passages,
                 has_kb_documents=state.has_kb_documents,
             )
-            state.verification = result
             return result
 
         return {"status": "error", "error": f"Unknown tool: '{tool_name}'."}
 
     def run(self, question: str, workspace_id: str | None = None) -> ChatResponse:
         start_time = time.perf_counter()
-        ws = workspace_id or settings.default_workspace
+        deadline = start_time + settings.agent_timeout_seconds
+        ws = normalize_workspace_id(workspace_id)
 
         datasets = list_datasets(ws)
         kb_docs = list_kb_documents(ws)
 
         state = AgentSessionState(
             workspace_id=ws,
+            deadline=deadline,
             has_kb_documents=len(kb_docs) > 0,
         )
 
@@ -372,14 +406,18 @@ class AnalyticsReActAgent:
         usage_totals = {"prompt_tokens": 0, "candidates_tokens": 0, "total_tokens": 0}
         has_usage = False
         final_answer = ""
+        answer_failed = False
         step_counter = 0
 
         try:
             for iteration in range(1, self.max_iterations + 1):
+                if time.perf_counter() >= deadline:
+                    break
                 response = self.gemini.generate(
                     contents=contents,
                     system_instruction=system_prompt,
                     tools=self.tools,
+                    timeout_seconds=max(0.001, deadline - time.perf_counter()),
                 )
 
                 usage = self.gemini.extract_usage(response)
@@ -402,27 +440,37 @@ class AnalyticsReActAgent:
 
                 tool_response_parts: list[types.Part] = []
                 for fc in function_calls:
+                    if step_counter >= settings.max_agent_tool_calls or time.perf_counter() >= deadline:
+                        tool_response_parts.append(types.Part.from_function_response(name=fc.name, response={"status": "error", "error": "Agent tool or time budget exhausted."}))
+                        continue
                     step_counter += 1
                     tool_name = fc.name
-                    raw_args = dict(fc.args) if getattr(fc, "args", None) else {}
+                    raw_args: dict[str, Any] = {}
 
                     t0 = time.perf_counter()
-                    tool_result = self._execute_tool(tool_name, raw_args, state)
+                    try:
+                        raw_args = dict(fc.args) if getattr(fc, "args", None) else {}
+                        tool_result = self._execute_tool(tool_name, raw_args, state)
+                    except (TypeError, ValueError):
+                        tool_result = {"status": "error", "error": "Invalid tool arguments. Check the tool schema and retry."}
+                    except Exception as exc:
+                        logger.error("Agent tool failed", extra={"tool_name": tool_name, "error_type": type(exc).__name__})
+                        tool_result = {"status": "error", "error": "Tool execution failed. Check the available data and retry."}
                     duration_ms = round((time.perf_counter() - t0) * 1000, 2)
 
-                    status = "error" if tool_result.get("status") == "error" else "success"
+                    compact_payload = _compact_tool_output_for_llm(tool_name, tool_result)
+                    status = "error" if compact_payload.get("status") == "error" else "success"
                     state.trace.append(
                         TraceStep(
                             step=step_counter,
                             tool_name=tool_name,
                             arguments=_sanitize_args(tool_name, raw_args),
                             status=status,
-                            observation_summary=_summarize_observation(tool_name, tool_result),
+                            observation_summary=_summarize_observation(tool_name, compact_payload if status == "error" else tool_result),
                             duration_ms=duration_ms,
                         )
                     )
 
-                    compact_payload = _compact_tool_output_for_llm(tool_name, tool_result)
                     tool_response_parts.append(
                         types.Part.from_function_response(
                             name=tool_name,
@@ -431,9 +479,11 @@ class AnalyticsReActAgent:
                     )
 
                 contents.append(types.Content(role="user", parts=tool_response_parts))
+                if step_counter >= settings.max_agent_tool_calls:
+                    break
 
             # If loop hit max_iterations while still calling tools, force one final plain-text synthesis pass
-            if not final_answer:
+            if not final_answer and time.perf_counter() < deadline:
                 contents.append(
                     types.Content(
                         role="user",
@@ -452,6 +502,7 @@ class AnalyticsReActAgent:
                     system_instruction=system_prompt,
                     tools=self.tools,
                     disable_tool_calls=True,
+                    timeout_seconds=max(0.001, deadline - time.perf_counter()),
                 )
                 usage = self.gemini.extract_usage(synth_response)
                 if usage:
@@ -462,37 +513,46 @@ class AnalyticsReActAgent:
                 final_answer = _extract_text(synth_response)
 
         except GeminiConfigError as exc:
+            answer_failed = True
             final_answer = f"Configuration error: {exc}"
         except Exception as exc:
-            final_answer = f"The analytics agent encountered an error while contacting Gemini: {exc}"
+            answer_failed = True
+            logger.error("Analytics agent failed", extra={"error_type": type(exc).__name__})
+            final_answer = "The analytics agent encountered an error while processing the request. Please try again."
 
         if not final_answer:
+            answer_failed = True
             final_answer = (
                 "I could not produce a final answer from the available data. "
                 "Please check your uploaded datasets or try rephrasing the question."
             )
 
         # Automatic deterministic grounding check (0 extra LLM calls)
-        if state.verification is None and state.sql_results:
-            t_ver = time.perf_counter()
-            state.verification = verify_grounded_answer(
-                draft_answer=final_answer,
-                sql_results=state.sql_results,
-                kb_passages=state.kb_passages,
-                has_kb_documents=state.has_kb_documents,
+        # Any tool-level check applies to its draft only. Always check the final
+        # text, including responses without SQL or retrieved evidence.
+        t_ver = time.perf_counter()
+        state.verification = verify_grounded_answer(
+            draft_answer=final_answer,
+            sql_results=state.sql_results,
+            kb_passages=state.kb_passages,
+            has_kb_documents=state.has_kb_documents,
+        )
+        if answer_failed:
+            state.verification["status"] = "needs_review"
+            state.verification["grounded"] = False
+            state.verification["warnings"].append("The agent did not complete the analytical answer.")
+        ver_ms = round((time.perf_counter() - t_ver) * 1000, 2)
+        step_counter += 1
+        state.trace.append(
+            TraceStep(
+                step=step_counter,
+                tool_name="verify_answer (auto)",
+                arguments={"mode": "deterministic_grounding_check"},
+                status="success",
+                observation_summary=_summarize_observation("verify_answer", state.verification),
+                duration_ms=ver_ms,
             )
-            ver_ms = round((time.perf_counter() - t_ver) * 1000, 2)
-            step_counter += 1
-            state.trace.append(
-                TraceStep(
-                    step=step_counter,
-                    tool_name="verify_answer (auto)",
-                    arguments={"mode": "deterministic_grounding_check"},
-                    status="success",
-                    observation_summary=_summarize_observation("verify_answer", state.verification),
-                    duration_ms=ver_ms,
-                )
-            )
+        )
 
         table_obj: QueryTable | None = None
         sql_str: str | None = None
@@ -503,6 +563,7 @@ class AnalyticsReActAgent:
                 rows=state.latest_success_sql.get("rows", []),
                 row_count=state.latest_success_sql.get("row_count", 0),
                 truncated=state.latest_success_sql.get("truncated", False),
+                result_limited=state.latest_success_sql.get("result_limited", False),
             )
 
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)

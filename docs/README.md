@@ -42,4 +42,51 @@ DATABASE_PATH=data/app.db
 UPLOAD_DIR=data/uploads
 MAX_UPLOAD_SIZE_MB=20
 SQL_ROW_LIMIT=100
-AI_SERVICE_URL=[http://127.0.0.1:8001](http://127.0.0.1:8001)
+AI_SERVICE_URL=http://127.0.0.1:8001
+AUTH_REQUIRED=false
+```
+
+Run the following in three terminals from the repository root on Windows:
+
+```powershell
+cd ai-service
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+cd frontend
+..\.venv\Scripts\python.exe -m http.server 3000 --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:3000`. The local frontend discovers the Gateway on port 8000. Chart.js is bundled locally. To enable authentication, configure credentials before starting the services:
+
+```powershell
+.\.venv\Scripts\python.exe backend\setup_auth.py --username analyst --workspace default --workspace test
+```
+
+Enter your password when prompted. The helper updates the ignored `.env` with hashed user credentials and random server-held workspace keys. Restart AI Service and Gateway, then sign in with the configured username and password. A local demo without login is available when authentication settings are absent.
+
+## Docker Compose
+
+With Docker Desktop running and `.env` configured:
+
+```bash
+docker compose up --build
+```
+
+Open `http://127.0.0.1:3000`. Nginx proxies `/api/` to the Gateway; AI Service and Gateway run on the internal Compose network. Set `AUTH_REQUIRED=true`, `SESSION_COOKIE_SECURE=true` and the permitted HTTPS `CORS_ORIGINS` when deploying behind a TLS reverse proxy. Session and rate-limit state are process-local, so use a shared session and rate-limit store before deploying multiple Gateway workers.
+
+## Manual smoke test
+
+1. Sign in if authentication is configured and select the desired workspace.
+2. Upload `sample-data/orders.csv`, `customers.csv`, `products.csv` and `business_kpi_rules.md`.
+3. Inspect the schemas and any data-quality warnings.
+4. Ask for monthly net revenue in a line chart. Check the SQL, data table, verification and execution trace.
+5. Switch workspaces and confirm the dataset lists and chat history are scoped correctly.
+
+Run the offline test suites from `ai-service` and `backend` separately using `python -m pytest -q tests`. GitHub Actions also checks the frontend JavaScript. Additional AI Service settings are documented in [ai-service/README.md](../ai-service/README.md).

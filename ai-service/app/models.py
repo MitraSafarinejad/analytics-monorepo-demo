@@ -4,6 +4,8 @@ from pydantic import BaseModel, Field
 
 class ColumnProfile(BaseModel):
     name: str
+    original_name: str | None = None
+    warnings: list[str] = Field(default_factory=list)
     sqlite_type: str
     semantic_type: str
     null_count: int = 0
@@ -61,6 +63,7 @@ class QueryTable(BaseModel):
     rows: list[dict[str, Any]]
     row_count: int
     truncated: bool = False
+    result_limited: bool = False
 
 
 class ChatResponse(BaseModel):
