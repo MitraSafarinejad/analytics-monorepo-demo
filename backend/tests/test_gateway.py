@@ -88,3 +88,20 @@ def test_demo_mode(monkeypatch):
         assert client.get("/api/session").json()["workspaces"] == ["default"]
         assert client.get("/api/datasets?workspace_id=default").status_code == 200
         assert client.get("/api/datasets?workspace_id=other").status_code == 403
+
+
+def test_source_routes_workspace_and_file_limit(gateway, monkeypatch):
+    client, requests = gateway
+    assert client.get("/api/sources?workspace_id=sales").status_code == 401
+    assert client.post("/api/auth/login", json={"username": "analyst", "password": "test-password"}).status_code == 200
+    before = len(requests)
+    assert client.post("/api/sources/1/sync?workspace_id=hr", json={}).status_code == 403
+    assert client.get("/api/sources/1/history?workspace_id=hr").status_code == 403
+    assert len(requests) == before
+    assert client.post("/api/sources/preview/file", files={"file": ("workbook.xls", b"file")}, data={"workspace_id": "sales", "sheet": "Sales"}).status_code == 200
+    assert requests[-1].url.path == "/sources/preview/file" and b"Sales" in requests[-1].content
+    assert client.post("/api/sources/1/schedule?workspace_id=sales", json={"interval_minutes": 60}).status_code == 200
+    assert requests[-1].url.params["workspace_id"] == "sales"
+    assert client.post("/api/sources/unknown?workspace_id=sales", json={}).status_code == 404
+    monkeypatch.setattr(settings, "max_upload_size_mb", 1)
+    assert client.post("/api/sources/preview/file", files={"file": ("large.csv", b"x" * (1024 * 1024 + 1))}, data={"workspace_id": "sales"}).status_code == 413

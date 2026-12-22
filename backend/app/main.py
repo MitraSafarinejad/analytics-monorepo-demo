@@ -106,7 +106,7 @@ async def upload_workspace_id(request: Request, workspace_id: str = Form(default
     return authorize_workspace(request, original)
 
 
-async def forward_upload(file: UploadFile, workspace_id: str, path: str, default_filename: str) -> Any:
+async def forward_upload(file: UploadFile, workspace_id: str, path: str, default_filename: str, fields: dict[str, str] | None = None) -> Any:
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
     if file.size is None:
         def size_of_file() -> int:
@@ -120,8 +120,10 @@ async def forward_upload(file: UploadFile, workspace_id: str, path: str, default
     if not file_size:
         raise HTTPException(400, "Uploaded file is empty.")
     await file.seek(0)
-    return await ai_client.upload_file(path=path, filename=file.filename or default_filename,
-                                       content=file.file, content_type=file.content_type, workspace_id=workspace_id)
+    arguments = dict(path=path, filename=file.filename or default_filename, content=file.file, content_type=file.content_type, workspace_id=workspace_id)
+    if fields is not None:
+        arguments["fields"] = fields
+    return await ai_client.upload_file(**arguments)
 
 
 @app.post("/api/datasets/upload")
@@ -156,3 +158,36 @@ async def get_schema(request: Request, workspace_id: str = Query(default="defaul
 async def ask_question(request: Request, payload: ChatQueryPayload) -> Any:
     workspace = authorize_workspace(request, payload.workspace_id)
     return await ai_client.post_json("/chat", payload={"question": payload.question, "workspace_id": workspace}, workspace_id=workspace)
+
+
+@app.get("/api/sources")
+async def sources(request: Request, workspace_id: str = Query(default="default")):
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.get("/sources", {"workspace_id": ws}, ws)
+
+
+@app.get("/api/sources/sheets/account")
+async def sheets_account(request: Request, workspace_id: str = Query(default="default")):
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.get("/sources/sheets/account", {"workspace_id": ws}, ws)
+
+
+@app.post("/api/sources/preview/file")
+async def preview_source(file: UploadFile = File(...), workspace_id: str = Depends(upload_workspace_id), sheet: str | None = Form(default=None), encoding: str | None = Form(default=None), source_id: int | None = Form(default=None)):
+    fields = {key: str(value) for key, value in {"sheet": sheet, "encoding": encoding, "source_id": source_id}.items() if value is not None}
+    return await forward_upload(file, workspace_id, "/sources/preview/file", "dataset.csv", fields)
+
+
+@app.post("/api/sources/{action:path}")
+async def source_action(request: Request, action: str, payload: dict[str, Any], workspace_id: str = Query(default="default")):
+    from re import fullmatch
+    if action not in {"preview/sheets", "validate", "commit", "suggest"} and not fullmatch(r"[1-9][0-9]*/(?:sync|schedule|disconnect)", action):
+        raise HTTPException(404, "مسیر پیدا نشد.")
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.post_json(f"/sources/{action}", payload, ws, {"workspace_id": ws})
+
+
+@app.get("/api/sources/{source_id}/history")
+async def source_history(request: Request, source_id: int, workspace_id: str = Query(default="default")):
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.get(f"/sources/{source_id}/history", {"workspace_id": ws}, ws)

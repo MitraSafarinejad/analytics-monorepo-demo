@@ -84,9 +84,11 @@ Open `http://127.0.0.1:3000`. Nginx proxies `/api/` to the Gateway; AI Service a
 ## Manual smoke test
 
 1. Sign in if authentication is configured and select the desired workspace.
-2. Upload `sample-data/orders.csv`, `customers.csv`, `products.csv` and `business_kpi_rules.md`.
+2. Open the Persian Data Sources page and use the six-step wizard to upload `sample-data/orders.csv`, `customers.csv`, and `products.csv`. Upload `business_kpi_rules.md` from the Knowledge page. Choose the correct unique keys and amount units for the sample data.
 3. Inspect the schemas and any data-quality warnings.
 4. Ask for monthly net revenue in a line chart. Check the SQL, data table, verification and execution trace.
 5. Switch workspaces and confirm the dataset lists and chat history are scoped correctly.
 
 Run the offline test suites from `ai-service` and `backend` separately using `python -m pytest -q tests`. GitHub Actions also checks the frontend JavaScript. Additional AI Service settings are documented in [ai-service/README.md](../ai-service/README.md).
+
+See [Data ingestion and synchronization](data_sources.md) for the connector architecture, Google Sheets configuration, API contracts, migration, validation rules and browser testing.

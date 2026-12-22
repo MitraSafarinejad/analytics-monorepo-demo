@@ -16,7 +16,8 @@ def sanitize_filename(filename: str) -> str:
 
 
 def sanitize_identifier(name: str, fallback: str = "col") -> str:
-    cleaned = re.sub(r"[^\w]+", "_", unicodedata.normalize("NFKC", str(name)).strip().lower())
+    normalized = unicodedata.normalize("NFKC", str(name)).translate(str.maketrans("يك۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "یک01234567890123456789"))
+    cleaned = re.sub(r"[^\w]+", "_", normalized.strip().lower())
     cleaned = re.sub(r"_+", "_", cleaned).strip("_")
     if not cleaned or cleaned.startswith(("_meta", "sqlite_")):
         cleaned = f"{fallback}_{cleaned}".strip("_")

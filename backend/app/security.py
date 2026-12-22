@@ -171,7 +171,7 @@ class RequestLimitsMiddleware:
             if origin.decode("latin1") not in allowed:
                 await JSONResponse({"detail": "Request origin is not permitted."}, status_code=403)(scope, receive, send)
                 return
-        upload = scope["path"] in {"/api/datasets/upload", "/api/kb/upload"}
+        upload = scope["path"] in {"/api/datasets/upload", "/api/kb/upload", "/api/sources/preview/file"}
         limit = settings.max_upload_size_mb * 1024 * 1024 + 65536 if upload else 65536
         length = headers.get(b"content-length", b"0")
         if length.isdigit() and int(length) > limit:

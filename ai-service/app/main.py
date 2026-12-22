@@ -21,6 +21,10 @@ from app.services.ingestion_service import (
 )
 from app.tools.schema_tool import get_database_schema
 from app.security import RequestLimitsMiddleware, authorize_workspace, validate_auth_configuration
+from app.source_routes import router as source_router
+from app.services.sync_service import run_due_sources
+from app.services.connectors import validate_sheets_configuration
+from threading import Event, Thread
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +32,27 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     validate_auth_configuration()
+    validate_sheets_configuration()
     init_db()
     _app.state.chat_slots = BoundedSemaphore(settings.max_concurrent_chats)
     _app.state.ingestion_slots = BoundedSemaphore(settings.max_concurrent_ingestions)
-    yield
+    stop = Event()
+    def scheduler():
+        while not stop.wait(settings.sync_poll_seconds):
+            if _app.state.ingestion_slots.acquire(blocking=False):
+                try:
+                    run_due_sources()
+                except Exception as exc:
+                    logger.error("Scheduled synchronization failed", extra={"error_type": type(exc).__name__})
+                finally:
+                    _app.state.ingestion_slots.release()
+    worker = Thread(target=scheduler, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=2)
 
 
 app = FastAPI(
@@ -49,6 +70,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(RequestLimitsMiddleware)
+app.include_router(source_router)
 
 
 @app.exception_handler(WorkspaceIDError)

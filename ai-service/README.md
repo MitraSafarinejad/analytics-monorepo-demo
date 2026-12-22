@@ -45,7 +45,7 @@ All workspace endpoints accept `Authorization: Bearer <workspace credential>`. A
 
 ## Compatibility and data quality
 
-- CSV and XLSX import preserve identifier strings, original column names and zero-padded Excel identifiers when a simple zero display format is used. Legacy XLS returns a clear conversion error. Ambiguous or invalid date strings stay intact and column warnings explain the issue.
+- CSV, XLSX and legacy XLS imports preserve identifier strings, original column names and zero-padded Excel identifiers when a simple zero display format is used. The source-management wizard adds explicit semantic mappings, Persian normalization, validation, incremental synchronization, and a read-only Google Sheets connector. Legacy generic uploads preserve ambiguous or invalid date strings with warnings.
 - Existing tables remain available. Reimport from the source file to recover information lost by older ingestion versions. Initialization automatically rebuilds the FTS index using normalized Persian/Arabic search text while retaining original document passages.
 - When SQL includes a limit or offset or reaches the configured row cap, the tool reports `result_limited=true` and omits returned-row statistics. Request population-level metrics using explicit SQL aggregates.
 - Grounding checks numeric claims and dates against available evidence. `needs_review` can flag a valid derived calculation that was not returned by a query. Chart pivots require unique x/series pairs and at most eight series, with missing values represented as null.
@@ -57,3 +57,5 @@ The Gateway authenticates configured users, checks workspace membership, and att
 The frontend handles workspace switching, file limits, column `original_name` and `warnings`, verification warnings and API failures. In Docker it uses the same-origin Nginx proxy; a local static server can discover the Gateway on port 8000. Chart.js is bundled locally.
 
 Docker Compose keeps AI Service and Gateway internal and publishes only the frontend on loopback. Use TLS at the public entry point, configure allowed origins and manage credentials securely when deploying externally. Session state and rate limits are process-local; multiple workers need a shared session and rate-limit store.
+
+See [Data ingestion and synchronization](../docs/data_sources.md) for configuration, API contracts, migrations, schedules, and testing.

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +13,41 @@ class ColumnProfile(BaseModel):
     sample_values: list[str] = Field(default_factory=list)
     min: Any | None = None
     max: Any | None = None
+    role: str | None = None
+    currency_unit: str | None = None
+
+
+class MappingOptions(BaseModel):
+    roles: dict[str, str] = Field(default_factory=dict, max_length=500)
+    required: list[str] = Field(default_factory=list, max_length=500)
+    currency: Literal["rial", "toman", "unspecified"] | None = None
+    calendar: Literal["auto", "jalali", "gregorian"] = "auto"
+    date_order: Literal["auto", "dmy", "mdy"] = "auto"
+
+
+class ValidationRequest(BaseModel):
+    session_id: str = Field(min_length=32, max_length=32)
+    options: MappingOptions
+    keys: list[str] = Field(default_factory=list, max_length=10)
+
+
+class CommitRequest(ValidationRequest):
+    name: str = Field(min_length=1, max_length=120)
+    strategy: Literal["snapshot", "incremental"] = "snapshot"
+    confirm_snapshot: bool = False
+    confirm_replace: bool = False
+    allow_rejected: bool = False
+    interval_minutes: int = Field(default=0, ge=0, le=43200)
+
+
+class SheetsPreviewRequest(BaseModel):
+    link: str = Field(min_length=1, max_length=600)
+    sheet: str | None = Field(default=None, max_length=200)
+    source_id: int | None = Field(default=None, gt=0)
+
+
+class SourceScheduleRequest(BaseModel):
+    interval_minutes: int = Field(ge=0, le=43200)
 
 
 class DatasetInfo(BaseModel):

@@ -76,7 +76,7 @@ class RequestLimitsMiddleware:
         if not self._allow(key):
             await JSONResponse({"detail": "Request rate limit exceeded."}, status_code=429, headers={"Retry-After": "60"})(scope, receive, send)
             return
-        upload = scope["path"] in ("/datasets/upload", "/kb/upload")
+        upload = scope["path"] in ("/datasets/upload", "/kb/upload", "/sources/preview/file")
         limit = settings.max_upload_size_mb * 1024 * 1024 + 65536 if upload else 65536
         length = headers.get(b"content-length", b"0")
         if length.isdigit() and int(length) > limit:

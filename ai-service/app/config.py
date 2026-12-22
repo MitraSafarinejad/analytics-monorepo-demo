@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     requests_per_minute: int = Field(default=60, gt=0)
     max_concurrent_chats: int = Field(default=4, gt=0)
     max_concurrent_ingestions: int = Field(default=2, gt=0)
+    sheets_credentials_files: dict[str, str] = Field(default_factory=dict)
+    sync_poll_seconds: int = Field(default=30, ge=1)
+    import_session_minutes: int = Field(default=60, ge=5)
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     model_config = SettingsConfigDict(

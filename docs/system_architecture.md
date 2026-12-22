@@ -24,6 +24,7 @@ Core engineering principles:
 ## 3. End-to-End Data & Request Flows
 
 ### 3.1 Structured Data Ingestion (`POST /api/datasets/upload`)
+The legacy upload endpoint remains compatible. New sources use the six-step source wizard, `DataConnector` interface, validation and transactional synchronization engine described in [Data ingestion and synchronization](data_sources.md). Exact repeated legacy uploads now return their existing dataset.
 1. `frontend` sends a multipart file (`CSV`, `XLSX`, `XLS`) to `backend`, which forwards it to `ai-service`.
 2. `ingestion_service.py` validates file extension and size (`MAX_UPLOAD_SIZE_MB=20`), decodes the file into a `pandas.DataFrame`, and rejects empty/corrupted files gracefully.
 3. Identifiers (table and column names) are sanitized; duplicate table names are auto-suffixed (`sales` -> `sales_2`) so existing datasets are never overwritten.

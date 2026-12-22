@@ -27,6 +27,9 @@ services:
       - MAX_CONCURRENT_INGESTIONS
       - CORS_ORIGINS
       - DEFAULT_WORKSPACE
+      - SHEETS_CREDENTIALS_FILES
+      - SYNC_POLL_SECONDS
+      - IMPORT_SESSION_MINUTES
     volumes:
       - ./ai-service/data:/app/data
     healthcheck:

@@ -75,14 +75,14 @@ class AIServiceClient:
     async def get(self, path: str, params: dict[str, Any] | None = None, workspace_id: str | None = None) -> Any:
         return await self._request("GET", path, workspace_id, params=params)
 
-    async def post_json(self, path: str, payload: dict[str, Any], workspace_id: str) -> Any:
-        return await self._request("POST", path, workspace_id, json=payload)
+    async def post_json(self, path: str, payload: dict[str, Any], workspace_id: str, params: dict[str, Any] | None = None) -> Any:
+        return await self._request("POST", path, workspace_id, json=payload, params=params)
 
     async def upload_file(
-        self, path: str, filename: str, content: BinaryIO, content_type: str | None, workspace_id: str
+        self, path: str, filename: str, content: BinaryIO, content_type: str | None, workspace_id: str, fields: dict[str, str] | None = None
     ) -> Any:
         files = {"file": (filename, content, content_type or "application/octet-stream")}
-        return await self._request("POST", path, workspace_id, files=files, data={"workspace_id": workspace_id})
+        return await self._request("POST", path, workspace_id, files=files, data={**(fields or {}), "workspace_id": workspace_id})
 
 
 ai_client = AIServiceClient()

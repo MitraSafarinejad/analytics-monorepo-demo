@@ -8,6 +8,9 @@ google-genai==2.8.0
 sqlglot==26.4.0
 pandas==2.2.3
 openpyxl==3.1.5
+xlrd==2.0.2
+jdatetime==5.2.0
+google-auth==2.63.5
 pypdf==5.1.0
 pytest==8.3.4
 httpx==0.28.1

@@ -5,6 +5,7 @@ import re
 import warnings
 import math
 import zipfile
+import hashlib
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from app.database import ensure_workspace, get_connection, normalize_workspace_i
 from app.storage.local_storage import sanitize_identifier, save_uploaded_file
 from app.text_normalization import normalize_search_text
 
-ALLOWED_DATASET_EXTS = {".csv", ".xlsx"}
+ALLOWED_DATASET_EXTS = {".csv", ".xlsx", ".xls"}
 ALLOWED_KB_EXTS = {".txt", ".md", ".pdf"}
 DATE_HINT_PATTERN = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}|^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}")
 
@@ -178,13 +179,13 @@ def _generate_unique_table_name(conn, workspace_id: str, filename: str) -> str:
         suffix += 1
 
 
-def _read_xlsx(content: bytes) -> pd.DataFrame:
+def _read_xlsx(content: bytes, sheet_name: str | None = None) -> pd.DataFrame:
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         if sum(item.file_size for item in archive.infolist()) > settings.max_upload_size_mb * 5 * 1024 * 1024:
             raise IngestionError("Expanded Excel file exceeds the permitted size.")
     workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     try:
-        sheet = workbook.worksheets[0]
+        sheet = workbook[sheet_name] if sheet_name else workbook.worksheets[0]
         if sheet.max_column and sheet.max_column > settings.max_dataset_columns:
             raise IngestionError("Dataset exceeds the configured column limit.")
         records = []
@@ -206,53 +207,83 @@ def _read_xlsx(content: bytes) -> pd.DataFrame:
         workbook.close()
 
 
-def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
-    ws = ensure_workspace(workspace_id)
+def read_dataset(filename: str, content: bytes, sheet_name: str | None = None, encoding: str | None = None) -> pd.DataFrame:
     _validate_size(content)
 
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_DATASET_EXTS:
-        if ext == ".xls":
-            raise IngestionError("Legacy XLS is unsupported. Save the workbook as XLSX or CSV and upload it again.")
-        raise IngestionError(f"Unsupported dataset format '{ext}'. Allowed: CSV, XLSX.")
+        raise IngestionError("فرمت فایل پشتیبانی نمی‌شود. فایل CSV، XLSX یا XLS انتخاب کنید.")
 
     try:
         if ext == ".csv":
             df = None
-            for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+            candidates = (encoding,) if encoding else ("utf-16",) if content.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1256", "windows-1252")
+            for candidate in candidates:
                 try:
-                    with io.TextIOWrapper(io.BytesIO(content), encoding=encoding, newline="") as text_stream:
-                        header = next((row for row in csv.reader(text_stream) if row), [])
+                    decoded = content.decode(candidate)
+                    if "\x00" in decoded:
+                        raise IngestionError("فایل CSV دارای محتوای نامعتبر است.")
+                    try:
+                        dialect = csv.Sniffer().sniff(decoded[:8192], delimiters=",;\t")
+                    except csv.Error:
+                        dialect = csv.excel
+                    reader = csv.reader(io.StringIO(decoded, newline=""), dialect=dialect, strict=True)
+                    header = next((row for row in reader if row), [])
                     if not header or len(header) > settings.max_dataset_columns:
                         raise IngestionError("Dataset exceeds the configured column limit or has no header.")
                     max_rows = min(settings.max_dataset_rows, settings.max_dataset_cells // len(header))
-                    df = pd.read_csv(io.BytesIO(content), encoding=encoding, header=None, dtype=str,
-                                     keep_default_na=False, na_values=[""], nrows=max_rows + 2)
-                    if len(df) > max_rows + 1:
-                        raise IngestionError("Dataset exceeds the configured row or column limit.")
+                    records = [header]
+                    for row in reader:
+                        if not row:
+                            continue
+                        if len(records) > max_rows:
+                            raise IngestionError("Dataset exceeds the configured row or column limit.")
+                        if len(row) != len(header):
+                            raise IngestionError("تعداد ستون‌های یک سطر با عنوان ستون‌ها برابر نیست.")
+                        records.append(row)
+                    df = pd.DataFrame(records, dtype=object)
                     break
                 except UnicodeDecodeError:
                     continue
             if df is None:
                 raise IngestionError("Could not decode CSV file with supported encodings.")
+        elif ext == ".xlsx":
+            df = _read_xlsx(content, sheet_name)
         else:
-            df = _read_xlsx(content)
+            from app.services.connectors import read_xls
+            df = read_xls(content, sheet_name)
     except IngestionError:
         raise
     except Exception as exc:
-        raise IngestionError(f"Failed to parse structured file: {exc}") from exc
+        message = "Legacy XLS: فایل اکسل معتبر نیست." if ext == ".xls" else "فایل خوانده نشد. ساختار و فرمت فایل را بررسی کنید."
+        raise IngestionError(message) from exc
 
     if df.empty:
         raise IngestionError("Dataset contains no usable rows or columns.")
     headers = df.iloc[0].tolist()
     df = df.iloc[1:].copy()
     df.columns = headers
+    return df
+
+
+def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = None) -> dict[str, Any]:
+    ws = ensure_workspace(workspace_id)
+    df = read_dataset(filename, content)
     df, column_profiles = _normalize_dataframe(df)
+    fingerprint = hashlib.sha256(content).hexdigest()
     conn = get_connection(read_only=False)
     stored_path = None
     try:
         stored_path = save_uploaded_file(ws, "datasets", filename, content)
         conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("""SELECT s.dataset_id,s.id AS source_id FROM _meta_import_fingerprints f JOIN _meta_data_sources s ON s.workspace_id=f.workspace_id AND s.id=f.source_id
+            WHERE f.workspace_id=? AND f.digest=? AND s.dataset_id IS NOT NULL ORDER BY s.id LIMIT 1""", (ws, fingerprint)).fetchone()
+        if existing:
+            now = utc_now_iso()
+            conn.execute("INSERT INTO _meta_sync_runs(workspace_id,source_id,started_at,finished_at,status,skipped) VALUES (?,?,?,?,'success',?)", (ws, existing["source_id"], now, now, len(df)))
+            conn.commit()
+            stored_path.unlink(missing_ok=True)
+            return next(ds for ds in list_datasets(ws) if ds["id"] == existing["dataset_id"])
         table_name = _generate_unique_table_name(conn, ws, filename)
         definitions = ", ".join(f'"{p["name"]}" {p["sqlite_type"]}' for p in column_profiles)
         placeholders = ", ".join("?" for _ in column_profiles)
@@ -283,8 +314,13 @@ def ingest_dataset(filename: str, content: bytes, workspace_id: str | None = Non
                 created_at,
             ),
         )
-        conn.commit()
         dataset_id = cursor.lastrowid
+        source = conn.execute("""INSERT INTO _meta_data_sources(workspace_id,dataset_id,name,kind,schema_json,last_success_at,fingerprint)
+            VALUES (?,?,?,?,?,?,?)""", (ws, dataset_id, Path(filename).stem, "csv" if Path(filename).suffix.lower() == ".csv" else "excel", json.dumps([p["name"] for p in column_profiles]), created_at, fingerprint))
+        conn.execute("INSERT INTO _meta_import_fingerprints VALUES (?,?,?)", (ws, source.lastrowid, fingerprint))
+        conn.execute("""INSERT INTO _meta_sync_runs(workspace_id,source_id,started_at,finished_at,status,inserted)
+            VALUES (?,?,?,?,'success',?)""", (ws, source.lastrowid, created_at, created_at, len(df)))
+        conn.commit()
     except Exception:
         conn.rollback()
         if stored_path is not None:

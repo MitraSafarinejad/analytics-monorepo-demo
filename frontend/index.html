@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,77 +9,78 @@
   <meta name="analytics-api-base" content="" />
   <script src="vendor/chart.umd.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="sources.js" defer></script>
 </head>
 <body>
   <div id="auth-panel" class="auth-panel" hidden>
     <form id="login-form" class="login-card" aria-labelledby="login-title">
       <div class="brand-logo" aria-hidden="true"><span></span><span></span><span></span></div>
-      <h1 id="login-title">Welcome to Mizan</h1>
-      <p>Sign in to access your workspace.</p>
-      <label for="login-username">Username</label>
+      <h1 id="login-title">به میزان خوش آمدید</h1>
+      <p>برای دسترسی به اطلاعات کسب‌وکار وارد شوید.</p>
+      <label for="login-username">نام کاربری</label>
       <input id="login-username" autocomplete="username" required maxlength="128" />
-      <label for="login-password">Password</label>
+      <label for="login-password">رمز عبور</label>
       <input id="login-password" autocomplete="current-password" type="password" required maxlength="1024" />
-      <button id="login-btn" class="btn btn-primary" type="submit">Sign in</button>
+      <button id="login-btn" class="btn btn-primary" type="submit">ورود</button>
       <div id="login-status" class="status-msg" role="alert"></div>
     </form>
   </div>
 
   <div class="app-shell">
-    <a class="skip-link" href="#main-content">Skip to content</a>
-    <aside class="sidebar" aria-label="Main navigation">
+    <a class="skip-link" href="#main-content">رفتن به محتوا</a>
+    <aside class="sidebar" aria-label="منوی اصلی">
       <a class="brand" href="#analyst">
         <div class="brand-logo" aria-hidden="true"><span></span><span></span><span></span></div>
-        <span class="brand-name">Mizan <span>Analytics</span></span>
+        <span class="brand-name">میزان <span>تحلیل کسب‌وکار</span></span>
       </a>
-      <button id="menu-toggle" type="button" class="menu-toggle" aria-expanded="false" aria-controls="main-nav">Menu</button>
+      <button id="menu-toggle" type="button" class="menu-toggle" aria-expanded="false" aria-controls="main-nav">منو</button>
       <nav id="main-nav" class="main-nav">
-        <a href="#analyst" data-page-link="analyst" aria-current="page"><span class="nav-icon icon-analyst" aria-hidden="true"></span>AI Analyst</a>
-        <a href="#datasets" data-page-link="datasets"><span class="nav-icon icon-dataset" aria-hidden="true"></span>Datasets <span id="dataset-count" class="nav-count">0</span></a>
-        <a href="#knowledge" data-page-link="knowledge"><span class="nav-icon icon-knowledge" aria-hidden="true"></span>Knowledge Base <span id="kb-count" class="nav-count">0</span></a>
-        <a href="#settings" data-page-link="settings"><span class="nav-icon icon-settings" aria-hidden="true"></span>Settings</a>
+        <a href="#analyst" data-page-link="analyst" aria-current="page"><span class="nav-icon icon-analyst" aria-hidden="true"></span>تحلیلگر هوشمند</a>
+        <a href="#datasets" data-page-link="datasets"><span class="nav-icon icon-dataset" aria-hidden="true"></span>منابع داده <span id="dataset-count" class="nav-count">0</span></a>
+        <a href="#knowledge" data-page-link="knowledge"><span class="nav-icon icon-knowledge" aria-hidden="true"></span>دانش کسب‌وکار <span id="kb-count" class="nav-count">0</span></a>
+        <a href="#settings" data-page-link="settings"><span class="nav-icon icon-settings" aria-hidden="true"></span>تنظیمات</a>
       </nav>
       <div class="sidebar-footer">
-        <span>Workspace</span>
-        <strong id="sidebar-workspace" dir="auto">Connecting…</strong>
+        <span>کسب‌وکار</span>
+        <strong id="sidebar-workspace" dir="auto">در حال اتصال…</strong>
       </div>
     </aside>
 
     <main id="main-content" class="main-area" tabindex="-1">
       <header class="topbar">
         <div class="topbar-context">
-          <span id="page-label" class="page-label">AI Analyst</span>
+          <span id="page-label" class="page-label">تحلیلگر هوشمند</span>
           <label class="workspace-control" for="workspace-select">
-            <span>Workspace</span>
+            <span>کسب‌وکار</span>
             <select id="workspace-select" disabled></select>
           </label>
         </div>
         <div class="topbar-actions">
-          <span id="session-label" class="session-label" dir="auto">Connecting…</span>
-          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" title="Refresh workspace data and services">Refresh</button>
-          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button" hidden>Sign out</button>
+          <span id="session-label" class="session-label" dir="auto">در حال اتصال…</span>
+          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" title="به‌روزرسانی داده‌ها و وضعیت سرویس">به‌روزرسانی</button>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button" hidden>خروج</button>
         </div>
       </header>
 
-      <section id="page-analyst" class="page analyst-page" aria-label="AI Analyst">
-        <div id="chat-messages" class="chat-messages" role="log" aria-label="Analysis conversation" aria-live="polite">
+      <section id="page-analyst" class="page analyst-page" aria-label="تحلیلگر هوشمند">
+        <div id="chat-messages" class="chat-messages" role="log" aria-label="گفتگوی تحلیلی" aria-live="polite">
           <div id="welcome-card" class="welcome-card">
-            <h1>Explore your data</h1>
-            <p>Ask a business question to get insights, charts and results grounded in your workspace data.</p>
+            <h1>داده‌های کسب‌وکار خود را بررسی کنید</h1>
+            <p>درباره کسب‌وکار خود سؤال بپرسید و پاسخ و نمودار را بر اساس اطلاعات واقعی دریافت کنید.</p>
             <div class="source-summary">
-              <a href="#datasets"><strong id="analyst-dataset-count">0</strong> <span id="analyst-dataset-label">datasets</span> <span aria-hidden="true">›</span></a>
-              <a href="#knowledge"><strong id="analyst-kb-count">0</strong> <span id="analyst-kb-label">documents</span> <span aria-hidden="true">›</span></a>
+              <a href="#datasets"><strong id="analyst-dataset-count">0</strong> <span id="analyst-dataset-label">جدول داده</span> <span aria-hidden="true">›</span></a>
+              <a href="#knowledge"><strong id="analyst-kb-count">0</strong> <span id="analyst-kb-label">سند</span> <span aria-hidden="true">›</span></a>
             </div>
             <div class="quick-prompts">
-              <h2>Try asking</h2>
-              <button type="button" class="prompt-chip" data-prompt="Show monthly net revenue for the last six months and explain the trend.">
-                Monthly net revenue <span>6-month trend</span>
+              <h2>نمونه سؤال‌ها</h2>
+              <button type="button" class="prompt-chip" data-prompt="درآمد خالص شش ماه گذشته را به تفکیک ماه نشان بده.">
+                درآمد خالص ماهانه <span>روند شش ماهه</span>
               </button>
-              <button type="button" class="prompt-chip" data-prompt="Compare monthly net revenue across regions using the best chart and highlight the top performer.">
-                Revenue by region <span>Compare performance</span>
+              <button type="button" class="prompt-chip" data-prompt="درآمد خالص ماهانه مناطق مختلف را مقایسه کن.">
+                درآمد به تفکیک منطقه <span>مقایسه عملکرد</span>
               </button>
-              <button type="button" class="prompt-chip" data-prompt="What are the top 5 products by net revenue and what share does each category represent?">
-                Top 5 products <span>Ranking and category share</span>
+              <button type="button" class="prompt-chip" data-prompt="پنج محصول برتر بر اساس درآمد خالص و سهم هر دسته را نشان بده.">
+                پنج محصول برتر <span>رتبه‌بندی و سهم دسته‌ها</span>
               </button>
               <button type="button" class="prompt-chip" dir="rtl" lang="fa" data-prompt="روند درآمد خالص ماهانه در ۶ ماه گذشته را نشان بده و دلیل افت یا رشد آن را توضیح بده.">
                 تحلیل روند درآمد خالص <span>۶ ماه گذشته</span>
@@ -89,89 +90,76 @@
         </div>
         <div class="composer-area">
           <form id="chat-form" class="chat-composer">
-            <label class="visually-hidden" for="question-input">Ask a business question</label>
+            <label class="visually-hidden" for="question-input">سؤال کسب‌وکار</label>
             <textarea id="question-input" rows="2" dir="auto" maxlength="2000"
-              placeholder="Ask a question about your data…" required></textarea>
-            <button type="submit" id="send-btn" class="btn btn-primary">Analyze <span aria-hidden="true">↗</span></button>
+              placeholder="درباره داده‌های خود سؤال بپرسید…" required></textarea>
+            <button type="submit" id="send-btn" class="btn btn-primary">تحلیل <span aria-hidden="true">↗</span></button>
           </form>
-          <p class="composer-hint">English or فارسی <span>Enter to analyze · Shift + Enter for a new line</span></p>
+          <p class="composer-hint">فارسی یا انگلیسی <span>Enter برای تحلیل، Shift + Enter برای خط جدید</span></p>
         </div>
       </section>
 
       <section id="page-datasets" class="page library-page" aria-labelledby="datasets-title" hidden>
         <div class="page-content">
           <div class="page-heading">
-            <h1 id="datasets-title">Datasets</h1>
-            <p>Import and inspect the data your analyst uses to answer questions.</p>
+            <div class="source-heading-row">
+              <div><h1 id="datasets-title">منابع داده</h1><p>اطلاعات کسب‌وکار خود را وارد کنید و از زمان آخرین به‌روزرسانی مطلع شوید.</p></div>
+              <button id="add-source" class="btn btn-primary" type="button" disabled>+ افزودن منبع داده</button>
+            </div>
           </div>
-          <section class="upload-section" aria-labelledby="dataset-upload-title">
-            <div class="upload-intro">
-              <h2 id="dataset-upload-title">Import a dataset</h2>
-              <p>Upload a CSV or Excel file to make its rows and columns available for analysis.</p>
-              <p class="file-limit">CSV, XLSX · Up to <span data-upload-limit>20</span> MB per file</p>
-            </div>
-            <form id="dataset-upload-form" class="upload-box">
-              <div class="drop-zone" data-drop-zone="dataset">
-                <input type="file" id="dataset-file" class="visually-hidden" accept=".csv,.xlsx" required />
-                <label for="dataset-file">
-                  <span class="upload-symbol" aria-hidden="true">↑</span>
-                  <strong>Drop your dataset here</strong>
-                  <span>or <span class="browse-text">browse files</span></span>
-                </label>
-              </div>
-              <div class="upload-actions">
-                <span id="dataset-file-name" class="file-selection" dir="auto">No file selected</span>
-                <button type="submit" id="dataset-upload-btn" class="btn btn-primary">Import dataset</button>
-              </div>
-              <div id="dataset-status" class="status-msg" role="status" aria-live="polite"></div>
-            </form>
+          <div id="source-status" class="status-msg" role="status" aria-live="polite"></div>
+          <section id="source-wizard" class="source-wizard" aria-labelledby="wizard-title" hidden></section>
+          <section id="source-overview" class="source-overview" aria-label="منابع متصل">
+            <div id="sources-list" class="source-list"><p class="empty-hint">در حال دریافت منابع داده...</p></div>
+            <section id="source-history" class="source-history" hidden></section>
           </section>
-          <section class="library" aria-labelledby="dataset-library-title">
+          <details class="library dataset-details">
+            <summary>جزئیات جدول‌های تحلیلی</summary>
             <div class="library-heading">
-              <h2 id="dataset-library-title">Uploaded datasets</h2>
-              <label class="visually-hidden" for="dataset-search">Search datasets</label>
-              <input id="dataset-search" class="search-input" type="search" placeholder="Search datasets…" />
+              <h2 id="dataset-library-title">جدول‌های واردشده</h2>
+              <label class="visually-hidden" for="dataset-search">جستجوی جدول‌ها</label>
+              <input id="dataset-search" class="search-input" type="search" placeholder="جستجوی جدول‌ها…" />
             </div>
-            <div id="datasets-list" class="item-list"><p class="empty-hint">Connect to a workspace to view datasets.</p></div>
-          </section>
+            <div id="datasets-list" class="item-list"><p class="empty-hint">برای مشاهده داده‌ها وارد محیط کسب‌وکار شوید.</p></div>
+          </details>
         </div>
       </section>
 
       <section id="page-knowledge" class="page library-page" aria-labelledby="knowledge-title" hidden>
         <div class="page-content">
           <div class="page-heading">
-            <h1 id="knowledge-title">Knowledge Base</h1>
-            <p>Give your analyst the business context behind your data.</p>
+            <h1 id="knowledge-title">دانش کسب‌وکار</h1>
+            <p>اطلاعات زمینه‌ای کسب‌وکار را در اختیار تحلیلگر قرار دهید.</p>
           </div>
           <section class="upload-section" aria-labelledby="kb-upload-title">
             <div class="upload-intro">
-              <h2 id="kb-upload-title">Add a document</h2>
-              <p>Upload business rules, KPI definitions and other reference documents to help interpret results.</p>
-              <p class="file-limit">PDF, Markdown, TXT · Up to <span data-upload-limit>20</span> MB per file</p>
+              <h2 id="kb-upload-title">افزودن سند</h2>
+              <p>قواعد کسب‌وکار، تعریف شاخص‌ها و اسناد مرجع را برای تفسیر نتایج بارگذاری کنید.</p>
+              <p class="file-limit">PDF، Markdown، TXT — حداکثر <span data-upload-limit>20</span> مگابایت برای هر فایل</p>
             </div>
             <form id="kb-upload-form" class="upload-box">
               <div class="drop-zone" data-drop-zone="kb">
                 <input type="file" id="kb-file" class="visually-hidden" accept=".pdf,.md,.txt" required />
                 <label for="kb-file">
                   <span class="upload-symbol" aria-hidden="true">↑</span>
-                  <strong>Drop your document here</strong>
-                  <span>or <span class="browse-text">browse files</span></span>
+                  <strong>سند را اینجا رها کنید</strong>
+                  <span>یا <span class="browse-text">فایل را انتخاب کنید</span></span>
                 </label>
               </div>
               <div class="upload-actions">
-                <span id="kb-file-name" class="file-selection" dir="auto">No file selected</span>
-                <button type="submit" id="kb-upload-btn" class="btn btn-primary">Upload document</button>
+                <span id="kb-file-name" class="file-selection" dir="auto">فایلی انتخاب نشده</span>
+                <button type="submit" id="kb-upload-btn" class="btn btn-primary">بارگذاری سند</button>
               </div>
               <div id="kb-status" class="status-msg" role="status" aria-live="polite"></div>
             </form>
           </section>
           <section class="library" aria-labelledby="kb-library-title">
             <div class="library-heading">
-              <h2 id="kb-library-title">Documents</h2>
-              <label class="visually-hidden" for="kb-search">Search documents</label>
-              <input id="kb-search" class="search-input" type="search" placeholder="Search documents…" />
+              <h2 id="kb-library-title">اسناد</h2>
+              <label class="visually-hidden" for="kb-search">جستجوی اسناد</label>
+              <input id="kb-search" class="search-input" type="search" placeholder="جستجوی اسناد…" />
             </div>
-            <div id="kb-list" class="item-list"><p class="empty-hint">Connect to a workspace to view documents.</p></div>
+            <div id="kb-list" class="item-list"><p class="empty-hint">برای مشاهده اسناد وارد محیط کسب‌وکار شوید.</p></div>
           </section>
         </div>
       </section>
@@ -179,22 +167,22 @@
       <section id="page-settings" class="page library-page" aria-labelledby="settings-title" hidden>
         <div class="page-content settings-content">
           <div class="page-heading">
-            <h1 id="settings-title">Settings</h1>
-            <p>Review your workspace, account and analysis service.</p>
+            <h1 id="settings-title">تنظیمات</h1>
+            <p>حساب، کسب‌وکار و وضعیت سرویس تحلیل را بررسی کنید.</p>
           </div>
           <section class="settings-section" aria-labelledby="account-title">
-            <h2 id="account-title">Account and workspace</h2>
+            <h2 id="account-title">حساب و کسب‌وکار</h2>
             <dl class="settings-list">
-              <div><dt>Account</dt><dd id="settings-account" dir="auto">Connecting…</dd></div>
-              <div><dt>Active workspace</dt><dd id="settings-workspace" dir="auto">—</dd></div>
-              <div><dt>Maximum upload size</dt><dd><span data-upload-limit>20</span> MB</dd></div>
+              <div><dt>حساب</dt><dd id="settings-account" dir="auto">در حال اتصال…</dd></div>
+              <div><dt>کسب‌وکار فعال</dt><dd id="settings-workspace" dir="auto">—</dd></div>
+              <div><dt>حداکثر حجم بارگذاری</dt><dd><span data-upload-limit>20</span> MB</dd></div>
             </dl>
           </section>
           <section class="settings-section" aria-labelledby="service-title">
-            <h2 id="service-title">Analysis service</h2>
+            <h2 id="service-title">سرویس تحلیل</h2>
             <dl class="settings-list">
-              <div><dt>AI model</dt><dd id="model-pill">—</dd></div>
-              <div><dt>Service status</dt><dd id="health-bar" class="health-bar status-checking" role="status"><span class="dot"></span><span id="health-text">Checking services…</span></dd></div>
+              <div><dt>مدل هوش مصنوعی</dt><dd id="model-pill">—</dd></div>
+              <div><dt>وضعیت سرویس</dt><dd id="health-bar" class="health-bar status-checking" role="status"><span class="dot"></span><span id="health-text">در حال بررسی سرویس‌ها…</span></dd></div>
             </dl>
           </section>
         </div>
