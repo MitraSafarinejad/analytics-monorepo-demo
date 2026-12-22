@@ -8,6 +8,110 @@ let uploadBusy = false;
 const chartInstances = new Map();
 
 let chartCounter = 0;
+const pages = {
+  analyst: "AI Analyst",
+  datasets: "Datasets",
+  knowledge: "Knowledge Base",
+  settings: "Settings",
+};
+
+function showPage() {
+  const requested = window.location.hash.slice(1);
+  if (requested === "main-content") return;
+  const page = Object.hasOwn(pages, requested) ? requested : "analyst";
+  document.querySelectorAll(".page").forEach(section => {
+    section.hidden = section.id !== `page-${page}`;
+  });
+  document.querySelectorAll("[data-page-link]").forEach(link => {
+    if (link.dataset.pageLink === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.getElementById("page-label").textContent = pages[page];
+  document.title = `${pages[page]} | Mizan Analytics`;
+  document.getElementById("main-nav").classList.remove("is-open");
+  document.getElementById("menu-toggle").setAttribute("aria-expanded", "false");
+  if (page === "analyst") requestAnimationFrame(() => {
+    for (const chart of chartInstances.values()) chart.resize();
+  });
+}
+
+function updateCount(kind, count) {
+  document.getElementById(`${kind}-count`).textContent = String(count);
+  document.getElementById(`analyst-${kind}-count`).textContent = String(count);
+  const noun = kind === "dataset" ? "dataset" : "document";
+  document.getElementById(`analyst-${kind}-label`).textContent = count === 1 ? noun : `${noun}s`;
+}
+
+function updateWorkspaceLabel() {
+  document.getElementById("sidebar-workspace").textContent = workspaceId || "No workspace";
+  document.getElementById("settings-workspace").textContent = workspaceId || "—";
+}
+
+function updateFileName(kind) {
+  const file = document.getElementById(`${kind}-file`).files[0];
+  document.getElementById(`${kind}-file-name`).textContent = file
+    ? `${file.name} (${Math.max(1, Math.ceil(file.size / 1024))} KB)`
+    : "No file selected";
+}
+
+function setUploadFile(kind) {
+  updateFileName(kind);
+  const status = document.getElementById(`${kind}-status`);
+  status.textContent = "";
+  status.className = "status-msg";
+  updateControls();
+}
+
+function setupUpload(kind) {
+  const input = document.getElementById(`${kind}-file`);
+  const zone = document.querySelector(`[data-drop-zone="${kind}"]`);
+  input.addEventListener("change", () => setUploadFile(kind));
+  zone.addEventListener("dragover", event => {
+    event.preventDefault();
+    if (!input.disabled) zone.classList.add("is-dragging");
+  });
+  zone.addEventListener("dragleave", event => {
+    if (!zone.contains(event.relatedTarget)) zone.classList.remove("is-dragging");
+  });
+  zone.addEventListener("drop", event => {
+    event.preventDefault();
+    zone.classList.remove("is-dragging");
+    if (input.disabled || !event.dataTransfer.files.length) return;
+    if (event.dataTransfer.files.length !== 1) {
+      const status = document.getElementById(`${kind}-status`);
+      status.className = "status-msg err";
+      status.textContent = "Please choose one file at a time.";
+      return;
+    }
+    input.files = event.dataTransfer.files;
+    setUploadFile(kind);
+  });
+  document.getElementById(`${kind}-upload-form`).addEventListener("submit", event => handleUpload(event, kind));
+}
+
+function filterLibrary(kind) {
+  const container = document.getElementById(kind === "dataset" ? "datasets-list" : "kb-list");
+  const term = document.getElementById(`${kind}-search`).value.trim().toLowerCase();
+  const rows = Array.from(container.querySelectorAll("[data-search]"));
+  let visible = 0;
+  for (const row of rows) {
+    const matches = row.dataset.search.toLowerCase().includes(term);
+    row.hidden = !matches;
+    if (matches) visible += 1;
+    const toggle = row.querySelector(".schema-toggle");
+    if (toggle) document.getElementById(toggle.getAttribute("aria-controls")).hidden =
+      !matches || toggle.getAttribute("aria-expanded") === "false";
+  }
+  const empty = container.querySelector(".search-empty");
+  if (empty) empty.hidden = visible > 0;
+}
+
+function statusHtml(status) {
+  const normalized = String(status || "Unknown").toLowerCase();
+  const style = ["ready", "indexed", "imported", "success", "ok"].includes(normalized) ? "ready"
+    : ["failed", "error"].includes(normalized) ? "error" : "warning";
+  return `<span class="item-status ${style}">${escapeHtml(status || "Unknown")}</span>`;
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -134,10 +238,11 @@ function updateControls() {
   document.getElementById("workspace-select").disabled = unavailable || chatBusy || uploadBusy;
   document.getElementById("send-btn").disabled = unavailable || chatBusy;
   document.getElementById("question-input").disabled = unavailable;
-  document.getElementById("dataset-upload-btn").disabled = unavailable || uploadBusy;
-  document.getElementById("kb-upload-btn").disabled = unavailable || uploadBusy;
-  document.getElementById("dataset-file").disabled = unavailable || uploadBusy;
-  document.getElementById("kb-file").disabled = unavailable || uploadBusy;
+  for (const kind of ["dataset", "kb"]) {
+    const input = document.getElementById(`${kind}-file`);
+    input.disabled = unavailable || uploadBusy;
+    document.getElementById(`${kind}-upload-btn`).disabled = unavailable || uploadBusy || !input.files.length;
+  }
   document.querySelectorAll(".prompt-chip").forEach(button => { button.disabled = unavailable || chatBusy; });
 }
 
@@ -146,12 +251,20 @@ function clearWorkspace() {
   for (const chart of chartInstances.values()) chart.destroy();
   chartInstances.clear();
   document.querySelectorAll("#chat-messages .msg").forEach(element => element.remove());
-  for (const id of ["datasets-list", "kb-list"]) document.getElementById(id).textContent = "";
-  for (const id of ["dataset-count", "kb-count"]) document.getElementById(id).textContent = "0";
-  for (const id of ["dataset-status", "kb-status"]) document.getElementById(id).textContent = "";
+  document.getElementById("welcome-card").hidden = false;
+  for (const id of ["datasets-list", "kb-list"]) document.getElementById(id).innerHTML = '<p class="empty-hint">Connect to a workspace to view files.</p>';
+  for (const kind of ["dataset", "kb"]) {
+    updateCount(kind, 0);
+    document.getElementById(`${kind}-search`).value = "";
+    const status = document.getElementById(`${kind}-status`);
+    status.textContent = "";
+    status.className = "status-msg";
+  }
   for (const id of ["dataset-file", "kb-file", "question-input"]) document.getElementById(id).value = "";
   chatBusy = false;
   uploadBusy = false;
+  updateFileName("dataset");
+  updateFileName("kb");
 }
 
 function applySession(session) {
@@ -166,10 +279,18 @@ function applySession(session) {
     select.appendChild(option);
   }
   workspaceId = session.authenticated ? session.workspaces?.[0] || null : null;
-  document.getElementById("auth-panel").hidden = !session.auth_required || session.authenticated;
+  const signInRequired = session.auth_required && !session.authenticated;
+  document.getElementById("auth-panel").hidden = !signInRequired;
+  document.querySelector(".app-shell").inert = signInRequired;
   document.getElementById("logout-btn").hidden = !session.auth_required || !session.authenticated;
   document.getElementById("session-label").textContent = session.username || (session.auth_required ? "Signed out" : "Local demo");
+  document.getElementById("settings-account").textContent = document.getElementById("session-label").textContent;
+  updateWorkspaceLabel();
+  document.querySelectorAll("[data-upload-limit]").forEach(element => {
+    element.textContent = String(session.max_upload_size_mb || 20);
+  });
   updateControls();
+  if (signInRequired) document.getElementById("login-username").focus();
   if (workspaceId) {
     loadDatasets();
     loadKBDocuments();
@@ -192,6 +313,8 @@ async function initializeSession() {
     applySession(session);
   } catch {
     document.getElementById("session-label").textContent = "Gateway unavailable";
+    document.getElementById("settings-account").textContent = "Gateway unavailable";
+    updateWorkspaceLabel();
   }
   checkHealth();
 }
@@ -211,18 +334,20 @@ async function checkHealth() {
     if (ai.status === "ok" && ai.gemini_configured) {
       bar.className = "health-bar status-ok";
       text.textContent = "Backend & AI Service ready";
-      modelPill.innerHTML = `Model: <strong>${escapeHtml(ai.model || "gemini")}</strong>`;
+      modelPill.textContent = ai.model || "gemini";
     } else if (ai.status === "ok") {
       bar.className = "health-bar status-warn";
       text.textContent = "Services up — GEMINI_API_KEY missing in .env";
-      modelPill.innerHTML = `Model: <strong>${escapeHtml(ai.model || "unconfigured")}</strong>`;
+      modelPill.textContent = ai.model || "Unconfigured";
     } else {
       bar.className = "health-bar status-error";
       text.textContent = "Backend up, AI Service unreachable (port 8001)";
+      modelPill.textContent = "Unavailable";
     }
   } catch (err) {
     bar.className = "health-bar status-error";
     text.textContent = "Cannot reach Backend Gateway (port 8000)";
+    modelPill.textContent = "Unavailable";
   }
 }
 
@@ -230,19 +355,18 @@ async function loadDatasets() {
   if (!workspaceId) return;
   const generation = workspaceGeneration;
   const container = document.getElementById("datasets-list");
-  const badge = document.getElementById("dataset-count");
   try {
     const datasets = await fetchJson(`${API_BASE}/datasets?${workspaceQuery()}`);
     if (generation !== workspaceGeneration) return;
-    badge.textContent = String(datasets.length);
+    updateCount("dataset", datasets.length);
 
     if (!datasets.length) {
-      container.innerHTML = `<div class="empty-hint">No datasets uploaded yet.</div>`;
+      container.innerHTML = '<p class="empty-hint">No datasets yet. Import a CSV or Excel file above to get started.</p>';
       return;
     }
 
-    container.innerHTML = datasets
-      .map((ds) => {
+    const rows = datasets
+      .map((ds, index) => {
         const colsHtml = (ds.columns || [])
           .map(
             (c) => `
@@ -255,21 +379,40 @@ async function loadDatasets() {
           )
           .join("");
 
+        const warnings = (ds.columns || []).reduce((sum, column) => sum + (column.warnings || []).length, 0);
+        const schemaId = `dataset-schema-${index}`;
         return `
-          <div class="item-card">
-            <div class="item-card-header">
-              <span class="item-title">${escapeHtml(ds.table_name)}</span>
-              <span class="badge">${escapeHtml(ds.row_count)} rows</span>
-            </div>
-            <div class="item-meta">File: ${escapeHtml(ds.original_filename)} · ${escapeHtml(ds.status)}</div>
-            <details class="schema-details">
-              <summary>Inspect schema (${(ds.columns || []).length} columns)</summary>
-              <div class="col-list">${colsHtml}</div>
-            </details>
-          </div>
+          <tr data-search="${escapeHtml([ds.original_filename, ds.table_name, ds.dataset_name, ds.status].join(" "))}">
+            <td><span class="item-title" dir="auto">${escapeHtml(ds.original_filename)}</span>
+              <span class="item-meta" dir="auto">${escapeHtml(ds.table_name)}</span></td>
+            <td class="number-cell">${escapeHtml(ds.row_count.toLocaleString())}</td>
+            <td class="number-cell">${(ds.columns || []).length}</td>
+            <td>${statusHtml(ds.status)}${warnings ? `<span class="column-warning">${warnings} quality warning(s)</span>` : ""}</td>
+            <td><button type="button" class="schema-toggle" aria-expanded="false" aria-controls="${schemaId}">View schema</button></td>
+          </tr>
+          <tr id="${schemaId}" class="schema-row" hidden><td colspan="5">
+            <p class="schema-heading" dir="auto">${escapeHtml(ds.table_name)} · Column details</p>
+            <div class="col-list">${colsHtml || '<p class="empty-hint">No columns reported.</p>'}</div>
+          </td></tr>
         `;
       })
       .join("");
+    container.innerHTML = `
+      <div class="library-table-wrap"><table class="library-table" aria-label="Uploaded datasets">
+        <thead><tr><th scope="col">Dataset</th><th scope="col">Rows</th><th scope="col">Columns</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="empty-hint search-empty" role="status" hidden>No datasets match your search.</p>
+    `;
+    container.querySelectorAll(".schema-toggle").forEach(button => {
+      button.addEventListener("click", () => {
+        const expanded = button.getAttribute("aria-expanded") === "true";
+        button.setAttribute("aria-expanded", String(!expanded));
+        button.textContent = expanded ? "View schema" : "Hide schema";
+        document.getElementById(button.getAttribute("aria-controls")).hidden = expanded;
+      });
+    });
+    filterLibrary("dataset");
   } catch (err) {
     if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">Failed to load datasets: ${escapeHtml(err.message)}</div>`;
   }
@@ -279,30 +422,37 @@ async function loadKBDocuments() {
   if (!workspaceId) return;
   const generation = workspaceGeneration;
   const container = document.getElementById("kb-list");
-  const badge = document.getElementById("kb-count");
   try {
     const docs = await fetchJson(`${API_BASE}/kb/documents?${workspaceQuery()}`);
     if (generation !== workspaceGeneration) return;
-    badge.textContent = String(docs.length);
+    updateCount("kb", docs.length);
 
     if (!docs.length) {
-      container.innerHTML = `<div class="empty-hint">No business documents uploaded yet.</div>`;
+      container.innerHTML = '<p class="empty-hint">No documents yet. Add a business document above to get started.</p>';
       return;
     }
 
-    container.innerHTML = docs
+    const rows = docs
       .map(
         (doc) => `
-          <div class="item-card">
-            <div class="item-card-header">
-              <span class="item-title">${escapeHtml(doc.filename)}</span>
-              <span class="badge">${escapeHtml(doc.chunk_count)} chunks</span>
-            </div>
-            <div class="item-meta">Type: ${escapeHtml(doc.file_type.toUpperCase())} · ${escapeHtml(doc.char_count)} chars · ${escapeHtml(doc.status)}</div>
-          </div>
+          <tr data-search="${escapeHtml([doc.filename, doc.file_type, doc.status].join(" "))}">
+            <td><span class="item-title" dir="auto">${escapeHtml(doc.filename)}</span></td>
+            <td>${escapeHtml(doc.file_type.toUpperCase())}</td>
+            <td class="number-cell">${escapeHtml(doc.chunk_count.toLocaleString())}</td>
+            <td class="number-cell">${escapeHtml(doc.char_count.toLocaleString())}</td>
+            <td>${statusHtml(doc.status)}</td>
+          </tr>
         `
       )
       .join("");
+    container.innerHTML = `
+      <div class="library-table-wrap"><table class="library-table" aria-label="Knowledge documents">
+        <thead><tr><th scope="col">Document</th><th scope="col">Type</th><th scope="col">Sections indexed</th><th scope="col">Characters</th><th scope="col">Status</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="empty-hint search-empty" role="status" hidden>No documents match your search.</p>
+    `;
+    filterLibrary("kb");
   } catch (err) {
     if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">Failed to load documents: ${escapeHtml(err.message)}</div>`;
   }
@@ -311,6 +461,7 @@ async function loadKBDocuments() {
 function appendUserMessage(question) {
   const list = document.getElementById("chat-messages");
   const div = document.createElement("div");
+  document.getElementById("welcome-card").hidden = true;
   div.className = "msg msg-user";
   div.setAttribute("dir", "auto");
   div.textContent = question;
@@ -323,7 +474,7 @@ function appendLoadingMessage() {
   const div = document.createElement("div");
   div.className = "msg msg-ai";
   div.innerHTML = `
-    <div><span class="spinner"></span><strong>ReAct Agent is working...</strong> Inspecting Knowledge Base, schema, SQL validation, and charts.</div>
+    <div role="status"><span class="spinner"></span><strong>Analyzing your question…</strong><p class="item-meta">Reviewing your data and business documents.</p></div>
   `;
   list.appendChild(div);
   list.scrollTop = list.scrollHeight;
@@ -332,13 +483,13 @@ function appendLoadingMessage() {
 
 function buildTableHtml(table) {
   if (!table || !table.columns || !table.columns.length) return "";
-  const headers = table.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+  const headers = table.columns.map((c) => `<th scope="col" dir="auto">${escapeHtml(c)}</th>`).join("");
   const rowsHtml = (table.rows || [])
     .map((r) => {
       const cells = table.columns
         .map((c) => {
           const val = r[c];
-          return `<td>${val === null || val === undefined ? "—" : escapeHtml(val)}</td>`;
+          return `<td dir="auto">${val === null || val === undefined ? "—" : escapeHtml(val)}</td>`;
         })
         .join("");
       return `<tr>${cells}</tr>`;
@@ -400,6 +551,28 @@ function buildTraceHtml(trace) {
   `;
 }
 
+function applyChartTheme(config, theme) {
+  const cherry = theme.getPropertyValue("--cherry").trim();
+  const olive = theme.getPropertyValue("--olive").trim();
+  const butter = theme.getPropertyValue("--butter").trim();
+  const oat = theme.getPropertyValue("--oat").trim();
+  // Additional shades retain distinguishable categories in multi-series charts.
+  const colors = [
+    [cherry, cherry], [olive, olive], [butter, "#8d681b"], [oat, "#88725b"],
+    ["#b8796d", cherry], ["#8b9e5c", olive], ["#d2ad55", "#8d681b"], ["#303b16", "#303b16"],
+  ];
+  for (const [index, dataset] of (config.data?.datasets || []).entries()) {
+    const color = colors[index % colors.length];
+    if (config.type === "pie" || config.type === "doughnut") {
+      dataset.backgroundColor = dataset.data.map((_, i) => colors[i % colors.length][0]);
+      dataset.borderColor = dataset.data.map((_, i) => colors[i % colors.length][1]);
+    } else {
+      dataset.backgroundColor = config.type === "line" && dataset.fill ? `${color[0]}26` : color[0];
+      dataset.borderColor = color[1];
+    }
+  }
+}
+
 function renderAIResponse(targetEl, data) {
   let chartCanvasId = null;
   let chartHtml = "";
@@ -414,19 +587,18 @@ function renderAIResponse(targetEl, data) {
           <button type="button" class="btn btn-ghost btn-sm" data-download-chart="${chartCanvasId}">Download PNG</button>
         </div>
         <div class="chart-canvas-wrap">
-          <canvas id="${chartCanvasId}"></canvas>
+          <canvas id="${chartCanvasId}" role="img" aria-label="${escapeHtml(data.chart.options?.plugins?.title?.text || "Analysis chart")}"></canvas>
         </div>
       </div>
     `;
   }
 
   const pills = [];
+  let verification = "";
   const warnings = data.verification?.warnings || [];
   if (data.verification) {
     const isOk = data.verification.grounded;
-    pills.push(
-      `<span class="meta-pill ${isOk ? "verified" : "review"}">${isOk ? "✓ Grounded" : "⚠ Needs Review"}</span>`
-    );
+    verification = `<span class="meta-pill ${isOk ? "verified" : "review"}">${isOk ? "✓ Grounded" : "⚠ Needs Review"}</span>`;
   }
   if (typeof data.latency_ms === "number") {
     pills.push(`<span class="meta-pill">Latency: ${(data.latency_ms / 1000).toFixed(2)}s</span>`);
@@ -440,12 +612,13 @@ function renderAIResponse(targetEl, data) {
   }
 
   targetEl.innerHTML = `
+    <div class="response-heading"><strong>Analysis</strong>${verification}<button type="button" class="btn btn-ghost btn-sm" data-copy-answer>Copy answer</button></div>
+    ${warnings.length ? `<div class="verification-warnings"><strong>Verification warnings</strong><ul>${warnings.map(warning => `<li dir="auto">${escapeHtml(warning)}</li>`).join("")}</ul></div>` : ""}
     <div class="ai-answer" dir="auto">${renderSimpleMarkdown(data.answer)}</div>
     ${chartHtml}
     ${buildTableHtml(data.table)}
     ${buildSqlHtml(data.sql)}
     ${buildTraceHtml(data.trace)}
-    ${warnings.length ? `<div class="verification-warnings"><strong>Verification warnings</strong><ul>${warnings.map(warning => `<li dir="auto">${escapeHtml(warning)}</li>`).join("")}</ul></div>` : ""}
     <div class="meta-strip">${pills.join("")}</div>
   `;
 
@@ -454,6 +627,15 @@ function renderAIResponse(targetEl, data) {
     const canvas = document.getElementById(chartCanvasId);
     if (typeof window.Chart === "function" && canvas) {
       try {
+        const chartOptions = data.chart.options || {};
+        const theme = getComputedStyle(document.documentElement);
+        applyChartTheme(data.chart, theme);
+        data.chart.options = {
+          ...chartOptions,
+          color: theme.getPropertyValue("--text").trim(),
+          font: { ...chartOptions.font, family: getComputedStyle(document.body).fontFamily },
+          ...(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : {}),
+        };
         const chart = new window.Chart(canvas.getContext("2d"), data.chart);
         chartInstances.set(chartCanvasId, chart);
       } catch {
@@ -466,6 +648,16 @@ function renderAIResponse(targetEl, data) {
   }
 
   // Bind Copy SQL buttons
+  const answerButton = targetEl.querySelector("[data-copy-answer]");
+  answerButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(data.answer || "");
+      answerButton.textContent = "Copied!";
+    } catch {
+      answerButton.textContent = "Copy failed";
+    }
+    setTimeout(() => { answerButton.textContent = "Copy answer"; }, 1500);
+  });
   targetEl.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const pre = document.getElementById(btn.getAttribute("data-copy-target"));
@@ -492,8 +684,9 @@ function renderAIResponse(targetEl, data) {
     });
   });
 
-  const list = document.getElementById("chat-messages");
-  list.scrollTop = list.scrollHeight;
+  if (!document.getElementById("page-analyst").hidden) {
+    targetEl.scrollIntoView({ block: "start", inline: "nearest" });
+  }
 }
 
 async function handleUpload(event, kind) {
@@ -524,7 +717,7 @@ async function handleUpload(event, kind) {
   uploadBusy = true;
   updateControls();
   statusEl.className = "status-msg";
-  statusEl.textContent = isDataset ? "Uploading and importing into SQLite..." : "Extracting text and indexing documents...";
+  statusEl.textContent = isDataset ? "Importing dataset…" : "Uploading and indexing document…";
   try {
     const res = await fetchJson(`${API_BASE}/${isDataset ? "datasets" : "kb"}/upload`, {
       method: "POST",
@@ -535,6 +728,8 @@ async function handleUpload(event, kind) {
     const warningCount = (res.columns || []).reduce((sum, column) => sum + (column.warnings || []).length, 0);
     statusEl.textContent = isDataset ? `Imported '${res.table_name}' (${res.row_count} rows).${warningCount ? ` ${warningCount} data quality warning(s).` : ""}` : `Indexed '${res.filename}' (${res.chunk_count} chunks).`;
     input.value = "";
+    updateFileName(kind);
+    document.getElementById(`${kind}-search`).value = "";
     if (isDataset) await loadDatasets(); else await loadKBDocuments();
   } catch (err) {
     if (generation === workspaceGeneration) {
@@ -574,14 +769,28 @@ async function submitQuestion(questionText) {
     if (generation === workspaceGeneration) {
       chatBusy = false;
       updateControls();
-      input.focus();
+      if (!document.getElementById("page-analyst").hidden) input.focus();
     }
   }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("dataset-upload-form").addEventListener("submit", event => handleUpload(event, "dataset"));
-  document.getElementById("kb-upload-form").addEventListener("submit", event => handleUpload(event, "kb"));
+  for (const kind of ["dataset", "kb"]) {
+    setupUpload(kind);
+    document.getElementById(`${kind}-search`).addEventListener("input", () => filterLibrary(kind));
+  }
+  window.addEventListener("hashchange", showPage);
+  document.getElementById("menu-toggle").addEventListener("click", event => {
+    const open = document.getElementById("main-nav").classList.toggle("is-open");
+    event.currentTarget.setAttribute("aria-expanded", String(open));
+  });
+  document.querySelectorAll(".main-nav a, .brand").forEach(link => {
+    link.addEventListener("click", () => {
+      document.getElementById("main-nav").classList.remove("is-open");
+      document.getElementById("menu-toggle").setAttribute("aria-expanded", "false");
+    });
+  });
+  showPage();
   document.getElementById("refresh-btn").addEventListener("click", () => {
     if (!sessionState) initializeSession();
     else { checkHealth(); loadDatasets(); loadKBDocuments(); }
@@ -590,6 +799,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (chatBusy || uploadBusy) return;
     clearWorkspace();
     workspaceId = event.target.value;
+    updateWorkspaceLabel();
     updateControls();
     loadDatasets();
     loadKBDocuments();
