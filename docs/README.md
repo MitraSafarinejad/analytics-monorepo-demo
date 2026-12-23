@@ -1,4 +1,4 @@
-# Mizan — Business Monitoring Dashboard and AI Analyst
+# Glance — Business Monitoring Dashboard and AI Analyst
 
 An independent, lightweight AI-powered natural-language data analytics platform built as a three-service monorepo. Users can upload their own structured datasets (**CSV / Excel**) and business documents (**PDF / Markdown / TXT**), then ask analytical questions in natural language (English or Persian) to receive grounded answers, validated SQL queries, interactive **Chart.js** visualizations, data tables, and a full **Execution Trace**.
 
@@ -6,7 +6,7 @@ An independent, lightweight AI-powered natural-language data analytics platform 
 
 ## Key Capabilities
 
-- **Dashboard-first monitoring:** A Persian RTL overview and reusable sales, finance, customer and product views share a deterministic semantic layer and Metrics Engine. Standard KPI values, period comparisons, validated breakdowns and freshness are available without an LLM request.
+- **Dashboard-first monitoring:** Persian RTL and English LTR interfaces share a deterministic semantic layer and Metrics Engine. The language selector is available on sign-in and throughout the app. A Persian locale uses Jalali dates and Persian digits; English uses Gregorian date inputs and English number formatting. Standard KPI values, period comparisons, validated breakdowns and freshness are available without an LLM request.
 
 - **Dynamic User Data Ingestion:** Upload arbitrary CSV/XLSX files into workspace-isolated SQLite tables with automatic column profiling (semantic types, date normalization to `YYYY-MM-DD`, min/max ranges, sample values, and duplicate table protection).
 - **Local Knowledge Base (RAG without Vector DB overhead):** Extract and chunk PDF, Markdown, and TXT files locally, indexed with **SQLite FTS5 (`unicode61`)** and ranked with **BM25** (with keyword fallback).

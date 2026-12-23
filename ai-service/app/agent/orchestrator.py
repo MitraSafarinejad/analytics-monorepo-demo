@@ -1,6 +1,7 @@
 import time
 import logging
 import json
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -10,10 +11,11 @@ from google.genai import types
 from app.agent.prompts import build_system_prompt
 from app.config import settings
 from app.database import normalize_workspace_id
-from app.models import ChatResponse, QueryTable, TokenUsage, TraceStep
+from app.models import ChatResponse, DashboardContext, QueryTable, TokenUsage, TraceStep
 from app.services.gemini_service import GeminiConfigError, GeminiService
 from app.services.ingestion_service import list_datasets, list_kb_documents
-from app.services.metrics_engine import METRICS, dashboard, json_number
+from app.services.metrics_engine import METRICS, ENGLISH_METRIC_LABELS, dashboard, json_number
+from app.text_normalization import normalize_search_text
 from app.tools.chart_tool import build_chart_config
 from app.tools.knowledge_tool import search_knowledge_base
 from app.tools.query_tool import execute_sql_query
@@ -21,6 +23,62 @@ from app.tools.schema_tool import get_database_schema
 from app.tools.verification_tool import verify_grounded_answer
 
 logger = logging.getLogger(__name__)
+
+
+def _persian_question(question: str) -> bool:
+    return len(re.findall(r"[\u0621-\u06ff]", question)) > len(re.findall(r"[a-zA-Z]", question))
+
+
+def _direct_dashboard_metric(question: str, selected_metric: str | None) -> tuple[str, bool] | None:
+    """Recognize a simple, explicit request for one dashboard metric."""
+    text = normalize_search_text(question)
+    selected_reference = any(phrase in text for phrase in ("this metric", "selected metric", "this kpi", "این شاخص", "شاخص انتخاب شده", "شاخص انتخابی"))
+    if not selected_reference and not any(phrase in text for phrase in ("dashboard", "current selection", "active filter", "داشبورد", "فیلتر فعلی")):
+        return None
+    chart = bool(re.search(r"\b(?:chart|plot|trend|graph)\b|نمودار|روند", text))
+    if not any(phrase in text for phrase in ("what", "how much", "how many", "چقدر", "چند", "چه میزان")) and not chart:
+        return None
+    if ("rial" in text or "ریال" in text) and ("toman" in text or "تومان" in text):
+        return None
+    if re.search(r"\b(?:why|compare|comparison|breakdown|top|previous|last|past|yesterday|today|this month|current month|all time|since|between|change|all groups|without filter|by product|by region|by month|pie|doughnut|scatter)\b|مقایسه|دوره قبل|چرا|به تفکیک|بدون فیلتر|دیروز|امروز|ماه گذشته|ماه قبل|هفته قبل|سال قبل|روز اخیر|ماه اخیر|ماه جاری|تمام داده|نسبت|افزایش|کاهش|تفاوت|همه محصولات", text) or re.search(r"\d{4}[-/]\d", text):
+        return None
+    phrases = {key: (normalize_search_text(metric.label), ENGLISH_METRIC_LABELS[key].lower()) for key, metric in METRICS.items()}
+    phrases["total_sales"] += ("total sales", "gross sales", "کل فروش")
+    phrases["products_sold"] += ("recorded units", "تعداد کالای ثبت شده")
+    matches = [key for key, names in phrases.items() if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) for name in names)]
+    if not matches and selected_reference and selected_metric in METRICS:
+        return selected_metric, chart
+    return (matches[0], chart) if len(matches) == 1 else None
+
+
+def _metric_answer(result: dict[str, Any], persian: bool) -> str:
+    item = result["metrics"][0]
+    label = item["label"] if persian else item["label_en"]
+    value = item.get("display_value", item["value"])
+    if value is None:
+        return f"{label} در این بازه قابل محاسبه نیست. داده یا تعریف لازم موجود نیست." if persian else f"{label} is unavailable in this period. Required data or definitions are missing."
+    number = format(Decimal(str(value)), ",f")
+    if "." in number:
+        number = number.rstrip("0").rstrip(".")
+    units = {"rial": ("ریال", "Rial"), "toman": ("تومان", "Toman"), "percent": ("درصد", "percent"), "quantity": ("عدد", "units"), "unspecified": ("واحد ثبت‌شده", "recorded units")}
+    unit = units.get(item.get("display_unit", item["unit"]), ("", ""))[0 if persian else 1]
+    period = result["period"]
+    start = period.get("start_jalali" if persian else "start")
+    end = period.get("end_jalali" if persian else "end")
+    if persian:
+        digits = str.maketrans("0123456789,.", "۰۱۲۳۴۵۶۷۸۹٬٫")
+        answer = f"**{label}: {number.translate(digits)} {unit}**"
+        if start and end:
+            answer += f"\nبازه: {start.translate(digits)} تا {end.translate(digits)}"
+        if result.get("filter"):
+            answer += f"\nفیلتر فعال: {result['filter']['label']}"
+    else:
+        answer = f"**{label}: {number} {unit}**"
+        if start and end:
+            answer += f"\nPeriod: {start} to {end}"
+        if result.get("filter"):
+            answer += f"\nActive filter: {result['filter']['label']}"
+    return answer
 
 
 def _build_tool_declarations() -> list[types.Tool]:
@@ -72,10 +130,14 @@ def _build_tool_declarations() -> list[types.Tool]:
                 type=types.Type.OBJECT,
                 properties={
                     "metric_id": types.Schema(type=types.Type.STRING, description="A metric ID, e.g. total_sales, net_revenue, order_count, gross_profit, gross_margin, net_profit, unique_customers, new_customers, returning_customers, products_sold, average_order_value, total_cost, purchase_frequency. Omit for all summaries."),
-                    "start": types.Schema(type=types.Type.STRING, description="Inclusive ISO or Jalali year/month/day start; omit both dates for the dashboard's default period."),
+                    "start": types.Schema(type=types.Type.STRING, description="Inclusive ISO or Jalali year/month/day start; omit both dates to use the active dashboard period or the default period."),
                     "end": types.Schema(type=types.Type.STRING, description="Inclusive reporting end."),
                     "calendar": types.Schema(type=types.Type.STRING, description="gregorian or jalali (default gregorian)."),
                     "include_series": types.Schema(type=types.Type.BOOLEAN, description="Return the exact period time series for one metric ID instead of a summary."),
+                    "preset": types.Schema(type=types.Type.STRING, description="Optional reporting preset: 7, 30, 90, month, all."),
+                    "use_dashboard_filter": types.Schema(type=types.Type.BOOLEAN, description="Defaults to true. Set false when the user explicitly asks for all groups."),
+                    "breakdown_dimension": types.Schema(type=types.Type.STRING, description="Optional ranked breakdown: product, category, branch, customer. Requires a metric_id."),
+                    "limit": types.Schema(type=types.Type.INTEGER, description="Optional number of breakdown entries to return, from 1 to 50. Default 10."),
                 },
             ),
         ),
@@ -173,6 +235,11 @@ def _build_tool_declarations() -> list[types.Tool]:
 @dataclass
 class AgentSessionState:
     workspace_id: str
+    dashboard_context: DashboardContext | None = None
+    response_language: str | None = None
+    allow_period_override: bool = True
+    allow_filter_override: bool = True
+    requested_currency: str | None = None
     deadline: float | None = None
     has_kb_documents: bool = False
     sql_results: list[dict[str, Any]] = field(default_factory=list)
@@ -348,6 +415,8 @@ class AnalyticsReActAgent:
             return state.schema_cache[key]
 
         if tool_name == "query_database":
+            if state.dashboard_context is not None:
+                return {"status": "error", "error": "The active dashboard scope requires get_business_metrics. For unrestricted raw-data questions, turn off dashboard scope."}
             result = execute_sql_query(
                 sql=str(args.get("sql", "")),
                 workspace_id=state.workspace_id,
@@ -362,18 +431,44 @@ class AnalyticsReActAgent:
         if tool_name == "get_business_metrics":
             metric_id = args.get("metric_id")
             include_series = args.get("include_series", False)
-            if metric_id is not None and metric_id not in METRICS or not isinstance(include_series, bool) or include_series and not metric_id:
+            breakdown = args.get("breakdown_dimension")
+            if (metric_id is not None and metric_id not in METRICS or not isinstance(include_series, bool)
+                    or (include_series or breakdown) and not metric_id or breakdown and (include_series or breakdown not in ("product", "category", "branch", "customer"))):
                 return {"status": "error", "error": "Choose a valid metric ID for a time series."}
-            report = dashboard(state.workspace_id, args.get("start"), args.get("end"), args.get("calendar", "gregorian"), include_details=include_series)
+            context = state.dashboard_context
+            explicit_dates = bool(args.get("start") or args.get("end")) and (not context or state.allow_period_override)
+            requested_preset = args.get("preset") if not context or state.allow_period_override else None
+            preset = requested_preset or (context.preset if context and not explicit_dates else None)
+            start = args.get("start") if explicit_dates else context.start if context and not preset else None
+            end = args.get("end") if explicit_dates else context.end if context and not preset else None
+            calendar = args.get("calendar", "gregorian") if explicit_dates else context.calendar if context else "gregorian"
+            use_filter = context is not None and (not state.allow_filter_override or args.get("use_dashboard_filter", True))
+            report = dashboard(state.workspace_id, start, end, calendar, context.dimension if use_filter else None,
+                               context.value if use_filter else None, include_details=bool(include_series or breakdown), preset=preset,
+                               rank_metric=metric_id if breakdown else None)
             metrics = [item for item in report["metrics"] if metric_id is None or item["id"] == metric_id]
             period = report["period"]
-            display_toman = {item["id"] for item in metrics if item["unit"] == "rial" and report["config"]["display_currency"] == "toman"}
+            rial_metrics = {item["id"] for item in metrics if item["unit"] == "rial"}
+            display_toman = rial_metrics if (state.requested_currency or report["config"]["display_currency"]) == "toman" else set()
             for item in metrics:
+                if state.response_language == "en":
+                    item["label"] = item["label_en"]
+                    item["description"] = item["description_en"]
+                    item["reason"] = item["reason_en"]
                 item["display_unit"] = "toman" if item["id"] in display_toman else item["unit"]
                 if item["id"] in display_toman:
                     for field_name in ("value", "previous", "change"):
                         item[f"display_{field_name}"] = json_number(Decimal(str(item[field_name])) / 10) if item[field_name] is not None else None
-            if include_series:
+            limited = False
+            if breakdown:
+                group = report["breakdowns"].get(breakdown)
+                if not group or group["metric"] != metric_id:
+                    return {"status": "error", "error": "This metric is unavailable for the requested breakdown."}
+                limit = min(50, max(1, int(args.get("limit", 10))))
+                rows = [{"group": entry["label"], metric_id: entry["values"][metric_id], f"previous_{metric_id}": entry["previous"][metric_id]}
+                        for entry in group["rows"][:limit]]
+                limited = group["total_groups"] > len(rows)
+            elif include_series:
                 rows = [{"date": point["date"], "jalali_date": point["label"], metric_id: point["values"][metric_id], f"previous_{metric_id}": point["previous"][metric_id]} for point in report["series"]["points"]]
             else:
                 record = {"period_start": period["start"], "period_end": period["end"], "jalali_start": period["start_jalali"], "jalali_end": period["end_jalali"]}
@@ -383,11 +478,11 @@ class AnalyticsReActAgent:
                     record[f"change_percent_{item['id']}"] = item["change_percent"]
                 rows = [record]
             for row in rows:
-                for key in display_toman:
+                for key in rial_metrics:
                     for column in (key, f"previous_{key}"):
                         value = row.get(column)
                         row[f"{column}_toman"] = json_number(Decimal(str(value)) / 10) if value is not None else None
-            result = {"status": "success", "source": "deterministic_metrics_engine", "columns": list(rows[0]) if rows else [], "rows": rows, "row_count": len(rows), "truncated": False, "result_limited": False, "numeric_summary": {}, "metrics": metrics, "period": period, "warnings": report["warnings"]}
+            result = {"status": "success", "source": "deterministic_metrics_engine", "columns": list(rows[0]) if rows else [], "rows": rows, "row_count": len(rows), "truncated": limited, "result_limited": limited, "numeric_summary": {}, "metrics": metrics, "period": period, "filter": report["filter"], "warnings": report["warnings"]}
             state.sql_results.append(result)
             state.latest_success_sql = result
             state.chart_config = None
@@ -429,16 +524,25 @@ class AnalyticsReActAgent:
 
         return {"status": "error", "error": f"Unknown tool: '{tool_name}'."}
 
-    def run(self, question: str, workspace_id: str | None = None) -> ChatResponse:
+    def run(self, question: str, workspace_id: str | None = None, dashboard_context: DashboardContext | None = None) -> ChatResponse:
         start_time = time.perf_counter()
         deadline = start_time + settings.agent_timeout_seconds
         ws = normalize_workspace_id(workspace_id)
 
         datasets = list_datasets(ws)
         kb_docs = list_kb_documents(ws)
+        persian = _persian_question(question)
+        normalized_question = normalize_search_text(question)
+        requests_rial = bool(re.search(r"\b(?:in|as|to)\s+(?:iranian\s+)?rials?\b|به\s+ریال", normalized_question))
+        requests_toman = bool(re.search(r"\b(?:in|as|to)\s+tomans?\b|به\s+تومان", normalized_question))
 
         state = AgentSessionState(
             workspace_id=ws,
+            dashboard_context=dashboard_context,
+            response_language="fa" if persian else "en",
+            allow_period_override=bool(re.search(r"\b(?:last|past|previous|yesterday|today|all time|current month|this month)\b|\b(?:from|since|between)\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\d{4}[-/]|ماه گذشته|ماه قبل|هفته گذشته|روز گذشته|روز اخیر|ماه اخیر|دیروز|امروز|تمام داده|همه داده|ماه جاری|از تاریخ", normalized_question)),
+            allow_filter_override=bool(re.search(r"\b(?:all groups|all products|all customers|all regions|no filter|without filter|ignore the filter|unfiltered)\b|همه محصولات|تمام محصولات|همه مشتریان|تمام مشتریان|همه شعب|بدون فیلتر|لغو فیلتر", normalized_question)),
+            requested_currency="rial" if requests_rial and not requests_toman else "toman" if requests_toman and not requests_rial else None,
             deadline=deadline,
             has_kb_documents=len(kb_docs) > 0,
         )
@@ -448,6 +552,17 @@ class AnalyticsReActAgent:
             dataset_names=[d["table_name"] for d in datasets],
             kb_doc_names=[d["filename"] for d in kb_docs],
         )
+        if dashboard_context:
+            system_prompt += "\nThe user has selected dashboard scope. Use get_business_metrics for all numeric analysis in this scope. It applies the active period and filter unless the user explicitly requests a different period or all groups. State the actual period, filter label and display unit from the tool result. Use date strings exactly as returned (ISO or numeric Jalali), and use the display amount only unless the user requests both units. For custom raw-data analyses, explain that the user can turn off dashboard scope."
+            if dashboard_context.metric_id in METRICS:
+                system_prompt += f" The selected dashboard measure is {dashboard_context.metric_id}; use it when the question refers to the selected metric."
+        system_prompt += "\nRespond entirely in Persian." if persian else "\nRespond entirely in English."
+        active_tools = self.tools
+        if dashboard_context:
+            active_tools = [types.Tool(function_declarations=[
+                declaration for tool in self.tools for declaration in tool.function_declarations
+                if declaration.name in {"get_business_metrics", "search_knowledge_base", "create_chart", "verify_answer"}
+            ])]
 
         contents: list[Any] = [
             types.Content(role="user", parts=[types.Part.from_text(text=question)])
@@ -458,16 +573,52 @@ class AnalyticsReActAgent:
         final_answer = ""
         answer_failed = False
         step_counter = 0
+        direct_answer = False
+        direct_request = _direct_dashboard_metric(question, dashboard_context.metric_id) if dashboard_context else None
 
         try:
+            if direct_request:
+                direct_metric, wants_chart = direct_request
+                started = time.perf_counter()
+                arguments = {"metric_id": direct_metric, "include_series": wants_chart}
+                result = self._execute_tool("get_business_metrics", arguments, state)
+                if result.get("status") == "success":
+                    final_answer = _metric_answer(result, persian)
+                    direct_answer = True
+                    step_counter = 1
+                    state.trace.append(TraceStep(step=1, tool_name="get_business_metrics", arguments=arguments,
+                                                status="success", observation_summary=_summarize_observation("get_business_metrics", result),
+                                                duration_ms=round((time.perf_counter() - started) * 1000, 2)))
+                    if wants_chart and result["rows"]:
+                        item = result["metrics"][0]
+                        column = direct_metric + "_toman" if item["display_unit"] == "toman" else direct_metric
+                        chart_type = "bar" if re.search(r"\bbar\b|میله", normalized_question) else "line"
+                        unit = item["display_unit"]
+                        unit = {"toman": "تومان", "rial": "ریال", "percent": "درصد", "quantity": "عدد", "unspecified": "واحد ثبت‌شده"}.get(unit, "") if persian else unit
+                        chart_args = {"chart_type": chart_type, "title": item["label"], "x_column": "jalali_date" if persian else "date",
+                                      "y_columns": [column], "x_axis_label": "تاریخ" if persian else "Date",
+                                      "y_axis_label": f"{item['label']} ({unit})" if unit else item["label"]}
+                        started = time.perf_counter()
+                        chart = self._execute_tool("create_chart", chart_args, state)
+                        step_counter += 1
+                        state.trace.append(TraceStep(step=step_counter, tool_name="create_chart", arguments=chart_args,
+                                                    status=chart["status"], observation_summary=_summarize_observation("create_chart", chart),
+                                                    duration_ms=round((time.perf_counter() - started) * 1000, 2)))
+                        if chart["status"] == "success":
+                            state.chart_config["data"]["datasets"][0]["label"] = item["label"]
+                            final_answer += "\nبازه‌های بدون مشاهده در نمودار خالی هستند." if persian else "\nPeriods without observations are left blank in the chart."
+                        else:
+                            final_answer += "\nنمودار در دسترس نیست؛ مقادیر در جدول نمایش داده می‌شوند." if persian else "\nThe chart is unavailable; the values are shown in the table."
             for iteration in range(1, self.max_iterations + 1):
-                if time.perf_counter() >= deadline:
+                if final_answer or time.perf_counter() >= deadline:
                     break
+                tool_options = {"required_tool": "get_business_metrics"} if dashboard_context and iteration == 1 else {}
                 response = self.gemini.generate(
                     contents=contents,
                     system_instruction=system_prompt,
-                    tools=self.tools,
+                    tools=active_tools,
                     timeout_seconds=max(0.001, deadline - time.perf_counter()),
+                    **tool_options,
                 )
 
                 usage = self.gemini.extract_usage(response)
@@ -550,7 +701,7 @@ class AnalyticsReActAgent:
                 synth_response = self.gemini.generate(
                     contents=contents,
                     system_instruction=system_prompt,
-                    tools=self.tools,
+                    tools=active_tools,
                     disable_tool_calls=True,
                     timeout_seconds=max(0.001, deadline - time.perf_counter()),
                 )
@@ -562,19 +713,18 @@ class AnalyticsReActAgent:
                     usage_totals["total_tokens"] += usage["total_tokens"]
                 final_answer = _extract_text(synth_response)
 
-        except GeminiConfigError as exc:
+        except GeminiConfigError:
             answer_failed = True
-            final_answer = f"Configuration error: {exc}"
+            final_answer = "دستیار هوشمند هنوز پیکربندی نشده است. با مدیر سیستم تماس بگیرید." if persian else "The AI assistant is not configured. Contact your administrator."
         except Exception as exc:
             answer_failed = True
             logger.error("Analytics agent failed", extra={"error_type": type(exc).__name__})
-            final_answer = "The analytics agent encountered an error while processing the request. Please try again."
+            final_answer = "در تحلیل درخواست مشکلی پیش آمد. لطفاً دوباره تلاش کنید." if persian else "The analytics agent encountered an error while processing the request. Please try again."
 
         if not final_answer:
             answer_failed = True
-            final_answer = (
-                "I could not produce a final answer from the available data. "
-                "Please check your uploaded datasets or try rephrasing the question."
+            final_answer = "با داده‌های موجود پاسخ معتبری پیدا نشد. اطلاعات بارگذاری‌شده یا سؤال خود را بررسی کنید." if persian else (
+                "I could not produce a final answer from the available data. Please check your uploaded datasets or try rephrasing the question."
             )
 
         # Automatic deterministic grounding check (0 extra LLM calls)
@@ -585,7 +735,7 @@ class AnalyticsReActAgent:
             draft_answer=final_answer,
             sql_results=state.sql_results,
             kb_passages=state.kb_passages,
-            has_kb_documents=state.has_kb_documents,
+            has_kb_documents=state.has_kb_documents and not direct_answer,
         )
         if answer_failed:
             state.verification["status"] = "needs_review"

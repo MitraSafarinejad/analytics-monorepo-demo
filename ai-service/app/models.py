@@ -89,9 +89,26 @@ class KBDocumentInfo(BaseModel):
     created_at: str
 
 
+class DashboardContext(BaseModel):
+    start: str | None = Field(default=None, max_length=20)
+    end: str | None = Field(default=None, max_length=20)
+    calendar: Literal["jalali", "gregorian"] = "gregorian"
+    preset: Literal["7", "30", "90", "month", "all"] | None = None
+    dimension: Literal["product", "category", "branch", "customer"] | None = None
+    value: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    metric_id: str | None = Field(default=None, max_length=32)
+
+
+class RankSearchRequest(DashboardContext):
+    rank_metric: str | None = Field(default=None, max_length=32)
+    rank_dimension: Literal["product", "category", "branch", "customer"]
+    search: str = Field(min_length=1, max_length=100)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     workspace_id: str = Field(default="default")
+    dashboard_context: DashboardContext | None = None
 
 
 class TraceStep(BaseModel):

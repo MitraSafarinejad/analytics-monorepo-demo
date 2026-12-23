@@ -194,6 +194,47 @@ def test_agent_metrics_tool_uses_same_deterministic_evidence(db):
     assert chart["status"] == "success" and chart["chart_config"]["data"]["datasets"][0]["data"] == [10, 20]
 
 
+def test_completed_purchase_metrics_exclude_refunded_and_cancelled_orders(db):
+    dataset = ingest_dataset("sales.csv", b"order_id,order_date,order_amount,status,customer_id,product_id,quantity\n"
+                             b"1,2024-01-01,100,cancelled,A,P,2\n"
+                             b"2,2024-03-01,200,completed,B,Q,1\n"
+                             b"3,2024-03-02,300,refunded,C,Q,2\n")
+    save_settings("default", DashboardSettings(dataset_id=dataset["id"], net_mode="completed", legacy_currency="toman"))
+    result = values(dashboard("default", "2024-03-01", "2024-03-02"))
+    assert result["total_sales"] == 5000 and result["net_revenue"] == 2000
+    assert result["order_count"] == 2 and result["products_sold"] == 1
+    assert result["unique_customers"] == 1 and result["new_customers"] == 1
+
+
+def test_comparison_retains_products_without_current_observations(db):
+    ingest_dataset("sales.csv", b"order_id,order_date,order_amount,product_id,quantity\n"
+                   b"1,2024-03-01,100,P,1\n2,2024-03-02,200,P,1\n3,2024-03-03,300,P,1\n"
+                   b"4,2024-03-04,100,Q,1\n5,2024-03-05,100,Q,1\n6,2024-03-06,100,Q,1\n")
+    report = dashboard("default", "2024-03-04", "2024-03-06")
+    prior_only = next(row for row in report["breakdowns"]["product"]["rows"] if row["identifier"] == "P")
+    assert prior_only["observed_current"] is False
+    assert prior_only["values"]["total_sales"] is None and prior_only["previous"]["total_sales"] == 600
+    assert any(item["kind"] == "product_no_activity" and item["label"] == "P" for item in report["insights"])
+
+
+def test_scoped_bilingual_answer_and_chart_use_exact_dashboard_data(db):
+    from app.agent.orchestrator import AnalyticsReActAgent, AgentSessionState
+    from app.models import DashboardContext
+    dataset = ingest_dataset("sales.csv", b"order_id,order_date,order_amount,product_id\n1,2024-03-01,100,P\n2,2024-03-02,200,P\n3,2024-03-03,900,Q\n")
+    save_settings("default", DashboardSettings(dataset_id=dataset["id"], legacy_currency="toman", display_currency="toman"))
+    context = DashboardContext(start="2024-03-01", end="2024-03-03", dimension="product", value=filter_token("default", "product", "P"), metric_id="total_sales")
+    agent = AnalyticsReActAgent(gemini_service=object())
+    english = agent.run("What are the recorded sales in this dashboard selection?", "default", context)
+    persian = agent.run("نمودار روزانه فروش ثبت‌شده را در فیلتر فعلی داشبورد نشان بده.", "default", context)
+    assert "300 Toman" in english.answer and english.verification["grounded"]
+    assert "۳۰۰ تومان" in persian.answer and persian.verification["grounded"]
+    assert persian.chart["data"]["datasets"][0]["data"] == [100, 200, None]
+    selected = agent.run("این شاخص چقدر است؟", "default", context)
+    assert "۳۰۰ تومان" in selected.answer and selected.verification["grounded"]
+    state = AgentSessionState(workspace_id="default", dashboard_context=context)
+    assert agent._execute_tool("query_database", {"sql": "SELECT SUM(order_amount) FROM sales"}, state)["status"] == "error"
+
+
 def test_historical_insight_and_partial_quality_status(db):
     records = ["order_id,order_date,order_amount"]
     for day in range(1, 13):

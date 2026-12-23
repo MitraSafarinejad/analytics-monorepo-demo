@@ -1,4 +1,4 @@
-# Implementation Task Plan — Analytics Monorepo Demo
+# Implementation Task Plan — Glance
 
 This document tracks the staged implementation, verification status, and remaining production hardening tasks for `analytics-monorepo-demo`.
 

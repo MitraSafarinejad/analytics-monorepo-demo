@@ -9,15 +9,15 @@ const chartInstances = new Map();
 
 let chartCounter = 0;
 const pages = {
-  overview: "نمای کلی",
-  sales: "فروش",
-  finance: "مالی",
-  customers: "مشتریان",
-  products: "محصولات",
-  analyst: "دستیار هوشمند",
-  datasets: "منابع داده",
-  knowledge: "دانش کسب‌وکار",
-  settings: "تنظیمات",
+  overview: t("نمای کلی"),
+  sales: t("فروش"),
+  finance: t("مالی"),
+  customers: t("مشتریان"),
+  products: t("محصولات"),
+  analyst: t("دستیار هوشمند"),
+  datasets: t("منابع داده"),
+  knowledge: t("دانش کسب‌وکار"),
+  settings: t("تنظیمات"),
 };
 
 function showPage() {
@@ -33,7 +33,7 @@ function showPage() {
     else link.removeAttribute("aria-current");
   });
   document.getElementById("page-label").textContent = pages[page];
-  document.title = `${pages[page]} | Mizan Analytics`;
+  document.title = `${pages[page]} | Glance`;
   document.getElementById("main-nav").classList.remove("is-open");
   document.getElementById("menu-toggle").setAttribute("aria-expanded", "false");
   if (page === "datasets" && workspaceId) loadSources();
@@ -44,13 +44,13 @@ function showPage() {
 }
 
 function updateCount(kind, count) {
-  document.getElementById(`${kind}-count`).textContent = Number(count).toLocaleString("fa-IR");
-  document.getElementById(`analyst-${kind}-count`).textContent = Number(count).toLocaleString("fa-IR");
-  document.getElementById(`analyst-${kind}-label`).textContent = kind === "dataset" ? "جدول داده" : "سند";
+  document.getElementById(`${kind}-count`).textContent = Number(count).toLocaleString(uiLocale);
+  document.getElementById(`analyst-${kind}-count`).textContent = Number(count).toLocaleString(uiLocale);
+  document.getElementById(`analyst-${kind}-label`).textContent = kind === "dataset" ? t("جدول داده") : t("سند");
 }
 
 function updateWorkspaceLabel() {
-  document.getElementById("sidebar-workspace").textContent = workspaceId || "کسب‌وکاری انتخاب نشده";
+  document.getElementById("sidebar-workspace").textContent = workspaceId || t("کسب‌وکاری انتخاب نشده");
   document.getElementById("settings-workspace").textContent = workspaceId || "—";
 }
 
@@ -58,7 +58,7 @@ function updateFileName(kind) {
   const file = document.getElementById(`${kind}-file`).files[0];
   document.getElementById(`${kind}-file-name`).textContent = file
     ? `${file.name} (${Math.max(1, Math.ceil(file.size / 1024))} KB)`
-    : "فایلی انتخاب نشده";
+    : t("فایلی انتخاب نشده");
 }
 
 function setUploadFile(kind) {
@@ -87,7 +87,7 @@ function setupUpload(kind) {
     if (event.dataTransfer.files.length !== 1) {
       const status = document.getElementById(`${kind}-status`);
       status.className = "status-msg err";
-      status.textContent = "هر بار فقط یک فایل انتخاب کنید.";
+      status.textContent = t("هر بار فقط یک فایل انتخاب کنید.");
       return;
     }
     input.files = event.dataTransfer.files;
@@ -114,11 +114,11 @@ function filterLibrary(kind) {
 }
 
 function statusHtml(status) {
-  const normalized = String(status || "نامشخص").toLowerCase();
+  const normalized = String(status || t("نامشخص")).toLowerCase();
   const style = ["ready", "indexed", "imported", "success", "ok"].includes(normalized) ? "ready"
     : ["failed", "error"].includes(normalized) ? "error" : "warning";
-  const labels = { ready: "آماده", indexed: "ثبت شده", imported: "وارد شده", success: "موفق", ok: "فعال", failed: "ناموفق", error: "خطا" };
-  return `<span class="item-status ${style}">${escapeHtml(labels[normalized] || "نامشخص")}</span>`;
+  const labels = { ready: t("آماده"), indexed: t("ثبت شده"), imported: t("وارد شده"), success: t("موفق"), ok: t("فعال"), failed: t("ناموفق"), error: t("خطا") };
+  return `<span class="item-status ${style}">${escapeHtml(labels[normalized] || t("نامشخص"))}</span>`;
 }
 
 function escapeHtml(str) {
@@ -213,14 +213,14 @@ function renderSimpleMarkdown(text) {
 
   flushList();
   flushTable();
-  return html || "<p>پاسخی دریافت نشد.</p>";
+  return html || `<p>${t("پاسخی دریافت نشد.")}</p>`;
 }
 
 async function fetchJson(url, options = {}) {
   const generation = workspaceGeneration;
   let res;
   try { res = await fetch(url, { credentials: "include", cache: "no-store", ...options }); }
-  catch { throw new Error("ارتباط با سرویس برقرار نشد. دوباره تلاش کنید."); }
+  catch { throw new Error(t("ارتباط با سرویس برقرار نشد. دوباره تلاش کنید.")); }
   const text = await res.text();
   let data = null;
   try {
@@ -230,15 +230,15 @@ async function fetchJson(url, options = {}) {
   }
   if (!res.ok) {
     const detail = data?.detail || `HTTP ${res.status}`;
-    let message = typeof detail === "string" ? detail : detail?.message || "اطلاعات واردشده معتبر نیست.";
-    if (!/[\u0600-\u06ff]/.test(message)) message = ({ 401: "نام کاربری یا رمز عبور معتبر نیست یا نشست منقضی شده است.", 403: "دسترسی به این کسب‌وکار مجاز نیست.", 404: "اطلاعات موردنظر پیدا نشد.", 413: "حجم فایل بیش از حد مجاز است.", 429: "درخواست‌های زیادی ثبت شده است. کمی بعد تلاش کنید.", 502: "ارتباط با سرویس برقرار نیست.", 503: "سرویس موقتاً در دسترس نیست.", 504: "پردازش طول کشید. دوباره تلاش کنید." })[res.status] || "درخواست ناموفق بود. ورودی‌ها را بررسی کنید و دوباره تلاش کنید.";
-    if (res.status === 429 && res.headers.get("Retry-After")) message += ` ${res.headers.get("Retry-After")} ثانیه بعد دوباره تلاش کنید.`;
-    const error = new Error(message);
+    let message = typeof detail === "string" ? detail : detail?.message || t("اطلاعات واردشده معتبر نیست.");
+    if (!/[\u0600-\u06ff]/.test(message)) message = ({ 401: t("نام کاربری یا رمز عبور معتبر نیست یا نشست منقضی شده است."), 403: t("دسترسی به این کسب‌وکار مجاز نیست."), 404: t("اطلاعات موردنظر پیدا نشد."), 413: t("حجم فایل بیش از حد مجاز است."), 429: t("درخواست‌های زیادی ثبت شده است. کمی بعد تلاش کنید."), 502: t("ارتباط با سرویس برقرار نیست."), 503: t("سرویس موقتاً در دسترس نیست."), 504: t("پردازش طول کشید. دوباره تلاش کنید.") })[res.status] || t("درخواست ناموفق بود. ورودی‌ها را بررسی کنید و دوباره تلاش کنید.");
+    if (res.status === 429 && res.headers.get("Retry-After")) message += ` ${res.headers.get("Retry-After")} ${t("ثانیه بعد دوباره تلاش کنید.")}`;
+    const error = new Error(t(message));
     error.status = res.status;
     error.detail = detail;
     if (res.status === 401 && generation === workspaceGeneration && sessionState?.auth_required && sessionState.authenticated && !url.endsWith("/auth/login")) {
       applySession({ ...sessionState, authenticated: false, workspaces: [] });
-      document.getElementById("login-status").textContent = "نشست شما منقضی شده است. دوباره وارد شوید.";
+      document.getElementById("login-status").textContent = t("نشست شما منقضی شده است. دوباره وارد شوید.");
     }
     throw error;
   }
@@ -256,6 +256,7 @@ function updateControls() {
     document.getElementById(`${kind}-upload-btn`).disabled = unavailable || uploadBusy || !input.files.length;
   }
   document.getElementById("add-source").disabled = unavailable || uploadBusy || Boolean(wizard);
+  document.querySelectorAll("[data-language-select]").forEach(control => { control.disabled = chatBusy || uploadBusy || Boolean(wizard); });
   document.querySelectorAll(".prompt-chip").forEach(button => { button.disabled = unavailable || chatBusy; });
 }
 
@@ -265,7 +266,7 @@ function clearWorkspace() {
   chartInstances.clear();
   document.querySelectorAll("#chat-messages .msg").forEach(element => element.remove());
   document.getElementById("welcome-card").hidden = false;
-  for (const id of ["datasets-list", "kb-list"]) document.getElementById(id).innerHTML = '<p class="empty-hint">برای مشاهده فایل‌ها وارد محیط کسب‌وکار شوید.</p>';
+  for (const id of ["datasets-list", "kb-list"]) document.getElementById(id).innerHTML = `<p class="empty-hint">${t("برای مشاهده فایل‌ها وارد محیط کسب‌وکار شوید.")}</p>`;
   for (const kind of ["dataset", "kb"]) {
     updateCount(kind, 0);
     document.getElementById(`${kind}-search`).value = "";
@@ -291,16 +292,31 @@ function applySession(session) {
     option.textContent = workspace;
     select.appendChild(option);
   }
-  workspaceId = session.authenticated ? session.workspaces?.[0] || null : null;
+  const previousWorkspace = sessionStorage.getItem("glance-language-workspace");
+  const previousDashboard = sessionStorage.getItem("glance-language-dashboard");
+  sessionStorage.removeItem("glance-language-workspace");
+  sessionStorage.removeItem("glance-language-dashboard");
+  workspaceId = session.authenticated ? (session.workspaces?.includes(previousWorkspace) ? previousWorkspace : session.workspaces?.[0] || null) : null;
+  if (workspaceId) select.value = workspaceId;
+  if (workspaceId && workspaceId === previousWorkspace && previousDashboard) {
+    try {
+      const state = JSON.parse(previousDashboard);
+      dashQuery = state.query || {};
+      dashSelected = state.selected || null;
+      dashComparison = state.comparison !== false;
+      dashChartType = state.chartType === "bar" ? "bar" : "line";
+      dashDimension = state.dimension || null;
+    } catch { /* An invalid saved view falls back to the default dashboard. */ }
+  }
   const signInRequired = session.auth_required && !session.authenticated;
   document.getElementById("auth-panel").hidden = !signInRequired;
   document.querySelector(".app-shell").inert = signInRequired;
   document.getElementById("logout-btn").hidden = !session.auth_required || !session.authenticated;
-  document.getElementById("session-label").textContent = session.username || (session.auth_required ? "خارج شده" : "نسخه آزمایشی محلی");
+  document.getElementById("session-label").textContent = session.username || (session.auth_required ? t("خارج شده") : t("نسخه آزمایشی محلی"));
   document.getElementById("settings-account").textContent = document.getElementById("session-label").textContent;
   updateWorkspaceLabel();
   document.querySelectorAll("[data-upload-limit]").forEach(element => {
-    element.textContent = String(session.max_upload_size_mb || 20);
+    element.textContent = Number(session.max_upload_size_mb || 20).toLocaleString(uiLocale);
   });
   updateControls();
   if (signInRequired) document.getElementById("login-username").focus();
@@ -327,8 +343,8 @@ async function initializeSession() {
     }
     applySession(session);
   } catch {
-    document.getElementById("session-label").textContent = "ارتباط با سرویس برقرار نیست";
-    document.getElementById("settings-account").textContent = "ارتباط با سرویس برقرار نیست";
+    document.getElementById("session-label").textContent = t("ارتباط با سرویس برقرار نیست");
+    document.getElementById("settings-account").textContent = t("ارتباط با سرویس برقرار نیست");
     updateWorkspaceLabel();
   }
   checkHealth();
@@ -348,21 +364,21 @@ async function checkHealth() {
     const ai = data.ai_service || {};
     if (ai.status === "ok" && ai.gemini_configured) {
       bar.className = "health-bar status-ok";
-      text.textContent = "سرویس‌ها آماده‌اند";
+      text.textContent = t("سرویس‌ها آماده‌اند");
       modelPill.textContent = ai.model || "gemini";
     } else if (ai.status === "ok") {
       bar.className = "health-bar status-warn";
-      text.textContent = "سرویس‌ها فعال‌اند، کلید Gemini تنظیم نشده است";
-      modelPill.textContent = ai.model || "تنظیم نشده";
+      text.textContent = t("سرویس‌ها فعال‌اند، کلید Gemini تنظیم نشده است");
+      modelPill.textContent = ai.model || t("تنظیم نشده");
     } else {
       bar.className = "health-bar status-error";
-      text.textContent = "سرویس تحلیل در دسترس نیست";
-      modelPill.textContent = "در دسترس نیست";
+      text.textContent = t("سرویس تحلیل در دسترس نیست");
+      modelPill.textContent = t("در دسترس نیست");
     }
   } catch (err) {
     bar.className = "health-bar status-error";
-    text.textContent = "ارتباط با سرویس برقرار نیست";
-    modelPill.textContent = "در دسترس نیست";
+    text.textContent = t("ارتباط با سرویس برقرار نیست");
+    modelPill.textContent = t("در دسترس نیست");
   }
 }
 
@@ -377,7 +393,7 @@ async function loadDatasets() {
     dashboardDataChanged(datasets);
 
     if (!datasets.length) {
-      container.innerHTML = '<p class="empty-hint">هنوز جدول داده‌ای وارد نشده است. منبع داده اضافه کنید.</p>';
+      container.innerHTML = `<p class="empty-hint">${t("هنوز جدول داده‌ای وارد نشده است. منبع داده اضافه کنید.")}</p>`;
       return;
     }
 
@@ -388,8 +404,8 @@ async function loadDatasets() {
             (c) => `
               <div class="col-row">
                 <span>${escapeHtml(c.name)}${c.original_name && c.original_name !== c.name ? `<small class="column-original">${escapeHtml(c.original_name)}</small>` : ""}</span>
-                <span class="col-type">${escapeHtml(typeLabels[c.semantic_type] || c.semantic_type)}${c.currency_unit === "rial" ? " (ریال)" : ""}</span>
-                ${(c.warnings || []).map(warning => `<small class="column-warning" dir="auto">${escapeHtml(warning)}</small>`).join("")}
+                <span class="col-type">${escapeHtml(typeLabels[c.semantic_type] || c.semantic_type)}${c.currency_unit === "rial" ? t(" (ریال)") : ""}</span>
+                ${(c.warnings || []).map(warning => `<small class="column-warning" dir="auto">${escapeHtml(localizedServiceMessage(warning))}</small>`).join("")}
               </div>
             `
           )
@@ -403,34 +419,34 @@ async function loadDatasets() {
               <span class="item-meta" dir="auto">${escapeHtml(ds.table_name)}</span></td>
             <td class="number-cell">${escapeHtml(ds.row_count.toLocaleString())}</td>
             <td class="number-cell">${(ds.columns || []).length}</td>
-            <td>${statusHtml(ds.status)}${warnings ? `<span class="column-warning">${warnings} هشدار کیفیت داده</span>` : ""}</td>
-            <td><button type="button" class="schema-toggle" aria-expanded="false" aria-controls="${schemaId}">مشاهده ستون‌ها</button></td>
+            <td>${statusHtml(ds.status)}${warnings ? `<span class="column-warning">${warnings} ${t("هشدار کیفیت داده")}</span>` : ""}</td>
+            <td><button type="button" class="schema-toggle" aria-expanded="false" aria-controls="${schemaId}">${t("مشاهده ستون‌ها")}</button></td>
           </tr>
           <tr id="${schemaId}" class="schema-row" hidden><td colspan="5">
-            <p class="schema-heading" dir="auto">${escapeHtml(ds.table_name)} · جزئیات ستون‌ها</p>
-            <div class="col-list">${colsHtml || '<p class="empty-hint">ستونی گزارش نشده است.</p>'}</div>
+            <p class="schema-heading" dir="auto">${escapeHtml(ds.table_name)} · ${t("جزئیات ستون‌ها")}</p>
+            <div class="col-list">${colsHtml || `<p class="empty-hint">${t("ستونی گزارش نشده است.")}</p>`}</div>
           </td></tr>
         `;
       })
       .join("");
     container.innerHTML = `
-      <div class="library-table-wrap"><table class="library-table" aria-label="جدول‌های واردشده">
-        <thead><tr><th scope="col">جدول</th><th scope="col">سطر</th><th scope="col">ستون</th><th scope="col">وضعیت</th><th scope="col">جزئیات</th></tr></thead>
+      <div class="library-table-wrap"><table class="library-table" aria-label="${t("جدول‌های واردشده")}">
+        <thead><tr><th scope="col">${t("جدول")}</th><th scope="col">${t("سطر")}</th><th scope="col">${t("ستون")}</th><th scope="col">${t("وضعیت")}</th><th scope="col">${t("جزئیات")}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <p class="empty-hint search-empty" role="status" hidden>جدولی مطابق جستجو یافت نشد.</p>
+      <p class="empty-hint search-empty" role="status" hidden>${t("جدولی مطابق جستجو یافت نشد.")}</p>
     `;
     container.querySelectorAll(".schema-toggle").forEach(button => {
       button.addEventListener("click", () => {
         const expanded = button.getAttribute("aria-expanded") === "true";
         button.setAttribute("aria-expanded", String(!expanded));
-        button.textContent = expanded ? "مشاهده ستون‌ها" : "پنهان کردن ستون‌ها";
+        button.textContent = expanded ? t("مشاهده ستون‌ها") : t("پنهان کردن ستون‌ها");
         document.getElementById(button.getAttribute("aria-controls")).hidden = expanded;
       });
     });
     filterLibrary("dataset");
   } catch (err) {
-    if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">دریافت جدول‌ها ناموفق بود. ${escapeHtml(err.message)}</div>`;
+    if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">${t("دریافت جدول‌ها ناموفق بود.")} ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -444,7 +460,7 @@ async function loadKBDocuments() {
     updateCount("kb", docs.length);
 
     if (!docs.length) {
-      container.innerHTML = '<p class="empty-hint">هنوز سندی ثبت نشده است. یک سند کسب‌وکار اضافه کنید.</p>';
+      container.innerHTML = `<p class="empty-hint">${t("هنوز سندی ثبت نشده است. یک سند کسب‌وکار اضافه کنید.")}</p>`;
       return;
     }
 
@@ -462,15 +478,15 @@ async function loadKBDocuments() {
       )
       .join("");
     container.innerHTML = `
-      <div class="library-table-wrap"><table class="library-table" aria-label="اسناد کسب‌وکار">
-        <thead><tr><th scope="col">سند</th><th scope="col">نوع</th><th scope="col">بخش‌های ثبت شده</th><th scope="col">تعداد نویسه</th><th scope="col">وضعیت</th></tr></thead>
+      <div class="library-table-wrap"><table class="library-table" aria-label="${t("اسناد کسب‌وکار")}">
+        <thead><tr><th scope="col">${t("سند")}</th><th scope="col">${t("نوع")}</th><th scope="col">${t("بخش‌های ثبت شده")}</th><th scope="col">${t("تعداد نویسه")}</th><th scope="col">${t("وضعیت")}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <p class="empty-hint search-empty" role="status" hidden>سندی مطابق جستجو یافت نشد.</p>
+      <p class="empty-hint search-empty" role="status" hidden>${t("سندی مطابق جستجو یافت نشد.")}</p>
     `;
     filterLibrary("kb");
   } catch (err) {
-    if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">دریافت اسناد ناموفق بود. ${escapeHtml(err.message)}</div>`;
+    if (generation === workspaceGeneration) container.innerHTML = `<div class="empty-hint">${t("دریافت اسناد ناموفق بود.")} ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -490,7 +506,7 @@ function appendLoadingMessage() {
   const div = document.createElement("div");
   div.className = "msg msg-ai";
   div.innerHTML = `
-    <div role="status"><span class="spinner"></span><strong>در حال تحلیل سؤال…</strong><p class="item-meta">در حال بررسی داده‌ها و اسناد کسب‌وکار.</p></div>
+    <div role="status"><span class="spinner"></span><strong>${t("در حال تحلیل سؤال…")}</strong><p class="item-meta">${t("در حال بررسی داده‌ها و اسناد کسب‌وکار.")}</p></div>
   `;
   list.appendChild(div);
   list.scrollTop = list.scrollHeight;
@@ -512,14 +528,14 @@ function buildTableHtml(table) {
     })
     .join("");
 
-  const truncNote = table.truncated ? " (محدودیت تعداد سطر)" : table.result_limited ? " (نتیجه محدود)" : "";
+  const truncNote = table.truncated ? t(" (محدودیت تعداد سطر)") : table.result_limited ? t(" (نتیجه محدود)") : "";
   return `
     <details class="detail-block" open>
-      <summary>نتایج (${faNumber(table.row_count)} سطر${truncNote})</summary>
+      <summary>${t("نتایج (")}${faNumber(table.row_count)} ${t("سطر")}${truncNote})</summary>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr>${headers}</tr></thead>
-          <tbody>${rowsHtml || `<tr><td colspan="${table.columns.length}">سطری دریافت نشد.</td></tr>`}</tbody>
+          <tbody>${rowsHtml || `<tr><td colspan="${table.columns.length}">${t("سطری دریافت نشد.")}</td></tr>`}</tbody>
         </table>
       </div>
     </details>
@@ -531,9 +547,9 @@ function buildSqlHtml(sql) {
   const sqlId = `sql-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
   return `
     <details class="detail-block">
-      <summary>دستور SQL اعتبارسنجی‌شده</summary>
+      <summary>${t("دستور")} SQL ${t("اعتبارسنجی‌شده")}</summary>
       <div class="sql-body">
-        <button type="button" class="copy-sql-btn" data-copy-target="${sqlId}">کپی</button>
+        <button type="button" class="copy-sql-btn" data-copy-target="${sqlId}">${t("کپی")}</button>
         <pre id="${sqlId}">${escapeHtml(sql)}</pre>
       </div>
     </details>
@@ -549,7 +565,7 @@ function buildTraceHtml(trace) {
       return `
         <div class="trace-item ${errClass}">
           <div class="trace-head">
-            <span class="trace-tool">مرحله ${faNumber(step.step)} ${escapeHtml(step.tool_name)}</span>
+            <span class="trace-tool">${t("مرحله")} ${faNumber(step.step)} ${escapeHtml(step.tool_name)}</span>
             <span class="badge">${escapeHtml(step.status)} · ${step.duration_ms} ms</span>
           </div>
           ${argsStr !== "{}" ? `<div class="trace-args">${escapeHtml(argsStr)}</div>` : ""}
@@ -561,7 +577,7 @@ function buildTraceHtml(trace) {
 
   return `
     <details class="detail-block">
-      <summary>جزئیات پردازش (${faNumber(trace.length)} مرحله)</summary>
+      <summary>${t("جزئیات پردازش (")}${faNumber(trace.length)} ${t("مرحله)")}</summary>
       <div class="trace-list">${items}</div>
     </details>
   `;
@@ -599,11 +615,11 @@ function renderAIResponse(targetEl, data) {
     chartHtml = `
       <div class="chart-card">
         <div class="chart-toolbar">
-          <span>نمودار (${escapeHtml(data.chart.type || "chart")})</span>
-          <button type="button" class="btn btn-ghost btn-sm" data-download-chart="${chartCanvasId}">دریافت تصویر</button>
+          <span>${t("نمودار (")}${escapeHtml(data.chart.type || "chart")})</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-download-chart="${chartCanvasId}">${t("دریافت تصویر")}</button>
         </div>
         <div class="chart-canvas-wrap">
-          <canvas id="${chartCanvasId}" role="img" aria-label="${escapeHtml(data.chart.options?.plugins?.title?.text || "نمودار تحلیل")}"></canvas>
+          <canvas id="${chartCanvasId}" role="img" aria-label="${escapeHtml(data.chart.options?.plugins?.title?.text || t("نمودار تحلیل"))}"></canvas>
         </div>
       </div>
     `;
@@ -614,23 +630,23 @@ function renderAIResponse(targetEl, data) {
   const warnings = data.verification?.warnings || [];
   if (data.verification) {
     const isOk = data.verification.grounded;
-    verification = `<span class="meta-pill ${isOk ? "verified" : "review"}">${isOk ? "✓ تأیید شده" : "⚠ نیازمند بررسی"}</span>`;
+    verification = `<span class="meta-pill ${isOk ? "verified" : "review"}">${isOk ? t("✓ تأیید شده") : t("⚠ نیازمند بررسی")}</span>`;
   }
   if (typeof data.latency_ms === "number") {
-    pills.push(`<span class="meta-pill">زمان پاسخ ${(data.latency_ms / 1000).toFixed(2)}s</span>`);
+    pills.push(`<span class="meta-pill">${t("زمان پاسخ")} ${(data.latency_ms / 1000).toFixed(2)}s</span>`);
   }
   if (data.token_usage && data.token_usage.total_tokens !== null) {
     pills.push(
-      `<span class="meta-pill">توکن‌ها ${data.token_usage.total_tokens} (in: ${data.token_usage.prompt_tokens}, out: ${data.token_usage.candidates_tokens})</span>`
+      `<span class="meta-pill">${t("توکن‌ها")} ${data.token_usage.total_tokens} (in: ${data.token_usage.prompt_tokens}, out: ${data.token_usage.candidates_tokens})</span>`
     );
   } else {
-    pills.push(`<span class="meta-pill">توکن‌ها نامشخص</span>`);
+    pills.push(`<span class="meta-pill">${t("توکن‌ها نامشخص")}</span>`);
   }
 
   targetEl.innerHTML = `
-    <div class="response-heading"><strong>تحلیل</strong>${verification}<button type="button" class="btn btn-ghost btn-sm" data-copy-answer>کپی پاسخ</button></div>
-    ${warnings.length ? `<div class="verification-warnings"><strong>هشدارهای اعتبارسنجی</strong><ul>${warnings.map(warning => `<li dir="auto">${escapeHtml(warning)}</li>`).join("")}</ul></div>` : ""}
-    <div class="ai-answer" dir="auto">${renderSimpleMarkdown(data.answer)}</div>
+    <div class="response-heading"><strong>${t("تحلیل")}</strong>${verification}<button type="button" class="btn btn-ghost btn-sm" data-copy-answer>${t("کپی پاسخ")}</button></div>
+    ${warnings.length ? `<div class="verification-warnings"><strong>${t("هشدارهای اعتبارسنجی")}</strong><ul>${warnings.map(warning => `<li dir="auto">${escapeHtml(warning)}</li>`).join("")}</ul></div>` : ""}
+    <div class="ai-answer" dir="auto">${renderSimpleMarkdown(localizedServiceMessage(data.answer))}</div>
     ${chartHtml}
     ${buildTableHtml(data.table)}
     ${buildSqlHtml(data.sql)}
@@ -646,20 +662,29 @@ function renderAIResponse(targetEl, data) {
         const chartOptions = data.chart.options || {};
         const theme = getComputedStyle(document.documentElement);
         applyChartTheme(data.chart, theme);
+        if (isPersian && Array.isArray(data.chart.data?.labels)) {
+          data.chart.data.labels = data.chart.data.labels.map(label => /^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(String(label)) ? persianDigits(label) : label);
+        }
         data.chart.options = {
           ...chartOptions,
+          locale: uiLocale,
           color: theme.getPropertyValue("--text").trim(),
           font: { ...chartOptions.font, family: getComputedStyle(document.body).fontFamily },
+          plugins: {
+            ...chartOptions.plugins,
+            legend: { ...chartOptions.plugins?.legend, rtl: isPersian },
+            tooltip: { ...chartOptions.plugins?.tooltip, rtl: isPersian },
+          },
           ...(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? { animation: false } : {}),
         };
         const chart = new window.Chart(canvas.getContext("2d"), data.chart);
         chartInstances.set(chartCanvasId, chart);
       } catch {
-        canvas.parentElement.textContent = "نمایش نمودار ناموفق بود. نتایج در جدول زیر موجود است.";
+        canvas.parentElement.textContent = t("نمایش نمودار ناموفق بود. نتایج در جدول زیر موجود است.");
       }
     } else if (canvas) {
       canvas.parentElement.innerHTML =
-        `<div class="empty-hint">نمایش نمودار امکان‌پذیر نیست. داده‌ها در جدول زیر موجود است.</div>`;
+        `<div class="empty-hint">${t("نمایش نمودار امکان‌پذیر نیست. داده‌ها در جدول زیر موجود است.")}</div>`;
     }
   }
 
@@ -668,11 +693,11 @@ function renderAIResponse(targetEl, data) {
   answerButton.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(data.answer || "");
-      answerButton.textContent = "کپی شد";
+      answerButton.textContent = t("کپی شد");
     } catch {
-      answerButton.textContent = "کپی ناموفق";
+      answerButton.textContent = t("کپی ناموفق");
     }
-    setTimeout(() => { answerButton.textContent = "کپی پاسخ"; }, 1500);
+    setTimeout(() => { answerButton.textContent = t("کپی پاسخ"); }, 1500);
   });
   targetEl.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -680,10 +705,10 @@ function renderAIResponse(targetEl, data) {
       if (!pre) return;
       try {
         await navigator.clipboard.writeText(pre.textContent);
-        btn.textContent = "کپی شد";
-        setTimeout(() => (btn.textContent = "کپی"), 1500);
+        btn.textContent = t("کپی شد");
+        setTimeout(() => (btn.textContent = t("کپی")), 1500);
       } catch {
-        btn.textContent = "ناموفق";
+        btn.textContent = t("ناموفق");
       }
     });
   });
@@ -708,22 +733,21 @@ function renderAIResponse(targetEl, data) {
 async function handleUpload(event, kind) {
   event.preventDefault();
   if (!workspaceId || uploadBusy) return;
-  const isDataset = kind === "dataset";
   const input = document.getElementById(`${kind}-file`);
   const statusEl = document.getElementById(`${kind}-status`);
   if (!input.files.length) return;
   const file = input.files[0];
   const extension = file.name.split(".").pop().toLowerCase();
-  const allowed = isDataset ? ["csv", "xlsx"] : ["pdf", "md", "txt"];
+  const allowed = ["pdf", "md", "txt"];
   if (!allowed.includes(extension)) {
     statusEl.className = "status-msg err";
-    statusEl.textContent = `فرمت فایل پشتیبانی نمی‌شود. انتخاب کنید ${allowed.join(", ")}.`;
+    statusEl.textContent = `${t("فرمت فایل پشتیبانی نمی‌شود. انتخاب کنید")} ${allowed.join(", ")}.`;
     return;
   }
   const maxSize = (sessionState?.max_upload_size_mb || 20) * 1024 * 1024;
   if (file.size === 0 || file.size > maxSize) {
     statusEl.className = "status-msg err";
-    statusEl.textContent = `فایل معتبر با حداکثر حجم ${maxSize / 1024 / 1024} مگابایت.`;
+    statusEl.textContent = `${t("فایل معتبر با حداکثر حجم")} ${maxSize / 1024 / 1024} ${t("مگابایت.")}`;
     return;
   }
   const generation = workspaceGeneration;
@@ -733,24 +757,23 @@ async function handleUpload(event, kind) {
   uploadBusy = true;
   updateControls();
   statusEl.className = "status-msg";
-  statusEl.textContent = isDataset ? "در حال ورود داده…" : "در حال بارگذاری و ثبت سند…";
+  statusEl.textContent = t("در حال بارگذاری و ثبت سند…");
   try {
-    const res = await fetchJson(`${API_BASE}/${isDataset ? "datasets" : "kb"}/upload`, {
+    const res = await fetchJson(`${API_BASE}/kb/upload`, {
       method: "POST",
       body: formData,
     });
     if (generation !== workspaceGeneration) return;
     statusEl.className = "status-msg ok";
-    const warningCount = (res.columns || []).reduce((sum, column) => sum + (column.warnings || []).length, 0);
-    statusEl.textContent = isDataset ? `Imported '${res.table_name}' (${res.row_count} rows).${warningCount ? ` ${warningCount} data هشدار کیفیت داده.` : ""}` : `سند «${res.filename}» ثبت شد (${faNumber(res.chunk_count)} بخش).`;
+    statusEl.textContent = isPersian ? `سند «${res.filename}» ثبت شد (${faNumber(res.chunk_count)} بخش).` : `Document "${res.filename}" indexed (${faNumber(res.chunk_count)} chunks).`;
     input.value = "";
     updateFileName(kind);
     document.getElementById(`${kind}-search`).value = "";
-    if (isDataset) await loadDatasets(); else await loadKBDocuments();
+    await loadKBDocuments();
   } catch (err) {
     if (generation === workspaceGeneration) {
       statusEl.className = "status-msg err";
-      statusEl.textContent = `خطا — ${err.message}`;
+      statusEl.textContent = `${t("خطا —")} ${err.message}`;
     }
   } finally {
     if (generation === workspaceGeneration) {
@@ -776,11 +799,11 @@ async function submitQuestion(questionText) {
     const data = await fetchJson(`${API_BASE}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, workspace_id: workspaceId }),
+      body: JSON.stringify({ question, workspace_id: workspaceId, dashboard_context: document.getElementById("assistant-dashboard-scope").checked ? dashboardContext() : null }),
     });
     if (generation === workspaceGeneration) renderAIResponse(loadingEl, data);
   } catch (err) {
-    if (generation === workspaceGeneration) loadingEl.innerHTML = `<div class="status-msg err"><strong>درخواست ناموفق بود.</strong> ${escapeHtml(err.message)}</div>`;
+    if (generation === workspaceGeneration) loadingEl.innerHTML = `<div class="status-msg err"><strong>${t("درخواست ناموفق بود.")}</strong> ${escapeHtml(err.message)}</div>`;
   } finally {
     if (generation === workspaceGeneration) {
       chatBusy = false;
@@ -829,7 +852,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const status = document.getElementById("login-status");
     const password = document.getElementById("login-password");
     button.disabled = true;
-    status.textContent = "در حال ورود…";
+    status.textContent = t("در حال ورود…");
     try {
       const session = await fetchJson(`${API_BASE}/auth/login`, {
         method: "POST", headers: { "Content-Type": "application/json" },

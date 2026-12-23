@@ -1,8 +1,8 @@
-# System Architecture — Analytics Monorepo Demo
+# System Architecture — Glance
 
 ## 1. Overview & Design Philosophy
 
-**Analytics Monorepo Demo** is a lightweight, production-minded AI analytics platform built as a three-service monorepo. Users upload their own structured datasets (**CSV / Excel**) and business documents (**PDF / Markdown / TXT**), then ask natural-language analytical questions (English or Persian) to receive grounded answers, validated SQL, interactive **Chart.js** visualizations, data tables, and a transparent **Execution Trace**.
+**Glance** is a lightweight, production-minded AI analytics platform built as a three-service monorepo. Users upload their own structured datasets (**CSV / Excel**) and business documents (**PDF / Markdown / TXT**), then ask natural-language analytical questions (English or Persian) to receive grounded answers, validated SQL, interactive **Chart.js** visualizations, data tables, and a transparent **Execution Trace**.
 
 Core engineering principles:
 - **Clear Service Boundaries:** Frontend handles UI/visualization, Backend acts strictly as an API Gateway, and AI Service owns all data ingestion, local persistence, retrieval, SQL safety, charting, and agent orchestration.

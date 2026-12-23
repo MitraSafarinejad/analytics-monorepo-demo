@@ -58,7 +58,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Analytics AI Service",
+    title="Glance AI Service",
     version="1.0.0",
     description="Owns data ingestion, local storage, FTS5 RAG, SQLGlot safety, smart charts, and ReAct agent.",
     lifespan=lifespan,
@@ -187,7 +187,10 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
     try:
         agent = AnalyticsReActAgent()
         try:
-            return agent.run(question=request.question, workspace_id=workspace)
+            arguments = {"question": request.question, "workspace_id": workspace}
+            if request.dashboard_context is not None:
+                arguments["dashboard_context"] = request.dashboard_context
+            return agent.run(**arguments)
         finally:
             agent.gemini.close()
     finally:

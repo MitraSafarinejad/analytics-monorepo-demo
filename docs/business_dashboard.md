@@ -1,10 +1,10 @@
 # Business monitoring dashboard
 
-Mizan opens on a Persian business overview. The same dashboard components power the overview, sales, finance, customer and product pages. The dashboard calculates metrics locally in SQLite and Python without contacting Gemini. Source management, business documents, authentication and the analytical assistant continue to use their existing paths.
+Glance opens on a Persian business overview by default and supports English LTR through the language selector. The same dashboard components power the overview, sales, finance, customer and product pages. The dashboard calculates metrics locally in SQLite and Python without contacting Gemini. Source management, business documents, authentication and the analytical assistant continue to use their existing paths.
 
 ## Design and engineering decisions
 
-OpenPanel informed the compact performance cards, a one-click period comparison, breakdowns and clickable reports. Rill informed the measure/dimension separation, centralized definitions, consistent time context and ranked exploration. Mizan uses an original RTL layout designed for small business managers. [OpenPanel visualizations](https://openpanel.dev/features/data-visualization), [Rill metrics views](https://docs.rilldata.com/developers/build/metrics-view/what-are-metrics-views), [Rill Explore](https://docs.rilldata.com/guide/dashboards/explore).
+OpenPanel informed the compact performance cards, a one-click period comparison, breakdowns and clickable reports. Rill informed the measure/dimension separation, centralized definitions, consistent time context and ranked exploration. Glance uses an original bilingual layout designed for small business managers. [OpenPanel visualizations](https://openpanel.dev/features/data-visualization), [Rill metrics views](https://docs.rilldata.com/developers/build/metrics-view/what-are-metrics-views), [Rill Explore](https://docs.rilldata.com/guide/dashboards/explore).
 
 The existing vanilla JS frontend, local Vazirmatn font and Chart.js library meet the current requirements. The dashboard adds one shared JS controller and a stylesheet. It avoids a frontend framework migration, browser-side business calculations, external chart dependencies and a data warehouse.
 
@@ -21,13 +21,15 @@ flowchart LR
     M --> A[Authenticated metrics API]
     M --> T[AI assistant metrics tool]
     A --> G[API Gateway]
-    G --> UI[Shared Persian dashboard]
+    G --> UI[Shared bilingual dashboard]
     UI --> P[Lightweight source-status poll]
     P --> G
     UI --> Charts[Chart.js and ranked tables]
 ```
 
 `semantic_layer.py` resolves columns and relationships within the authenticated workspace. `metrics_engine.py` owns the metrics registry, period handling, aggregation, comparisons and insights. All dashboard templates consume the same response, so selecting a date or breakdown cannot change the formulas. `metrics_routes.py` exposes bounded, authenticated read operations and validated per-workspace configuration. The assistant's `get_business_metrics` tool calls the same engine and returns exact result rows for deterministic grounding and chart generation.
+
+The assistant's dashboard-scope checkbox sends the accepted reporting dates and opaque active filter to the gateway. For explicit single-metric summary or trend questions about that selection, the assistant produces the answer and chart directly from the deterministic engine, without requiring a Gemini call. Other scoped questions use the metrics, series, breakdown and knowledge tools with the same validated context. Uncheck dashboard scope for unrestricted, read-only SQL analysis. Filter values are resolved only within the authorized workspace.
 
 ## Semantic model and grain
 
@@ -50,12 +52,12 @@ flowchart LR
 | `gross_profit` | Net revenue less corresponding cost of goods sold, when the COGS definition, grain and compatible units are established. |
 | `gross_margin` | Gross profit divided by positive net revenue, times 100. Changes in margin are percentage points. |
 | `net_profit` | Net revenue less all expenses only after the user confirms the complete expense definition. Alternatively subtract validated COGS and a complete explicit additional expense column at invoice-level grain. |
-| `unique_customers` | Distinct recorded customer identifiers. A known customer key is preferred to a name when both exist. |
-| `new_customers`, `returning_customers` | First observed purchase in the selected window versus a purchase observed before it. Requires valid customer and date history spanning at least 30 days before the period. These describe observed history, which may not be the customer's lifetime history. |
-| `products_sold` | Sum of the quantity reported in recorded rows. |
-| `purchase_frequency` | Distinct orders divided by distinct customers for the period. |
+| `unique_customers` | Distinct customer identifiers in eligible purchases when a completed-order definition exists, otherwise recorded customers. A known customer key is preferred to a name when both exist. |
+| `new_customers`, `returning_customers` | First observed eligible purchase in the selected window versus an eligible purchase observed before it. Without a confirmed completed-order definition they describe observed recorded activity. Requires valid customer and date history spanning at least 30 days before the period. |
+| `products_sold` | Sum of quantity across completed orders when that definition is confirmed, otherwise labeled recorded units. |
+| `purchase_frequency` | Distinct eligible purchase orders divided by distinct customers; without a completed-order definition, uses recorded orders. |
 
-The product, category, branch and customer breakdowns reuse these formulas with dimension filters. Revenue rankings prefer net revenue when available, otherwise recorded sales, and otherwise quantity, orders or customers. The table shows the top 100 and bottom 20 groups for the selected ranking measure and identifies truncated result sets. Search and sort operate on the displayed ranking. A single clickable dimension filter applies consistently across summaries, time series, comparisons and the other breakdowns.
+The product, category, branch and customer breakdowns reuse these formulas with dimension filters. Revenue rankings initially prefer net revenue when available, otherwise recorded sales, quantity, orders or customers. Users can choose another available ranking measure. The table shows the top 100 and bottom 20 groups for the chosen measure and retains important comparison-only groups with a missing current value, rather than inventing zero. Search can request matching groups from the API beyond the initial subset. A single clickable dimension filter applies consistently across summaries, time series, comparisons, other breakdowns and the assistant's dashboard context.
 
 ## Time, comparison and insight policy
 
@@ -156,6 +158,6 @@ The previous GitHub Actions run [51089360835](https://github.com/MitraSafarineja
 - The MVP selects one primary transaction model per workspace with validated lookup relationships. Combining unrelated fact datasets, historic dimension changes and cross-source expense allocation require explicit modeling before they can be aggregated safely.
 - New/returning customer status describes the available transaction history. Incomplete historical exports may omit earlier purchases. The dashboard exposes data coverage and does not infer lifetime customer identity from unavailable history.
 - Legacy inputs without confirmed definitions or units may yield unavailable financial metrics. Use source mapping and dashboard definitions to establish the required data. Custom document formulas always require explicit structured configuration before deterministic execution.
-- Product/customer rankings limit payloads to the top 100 and bottom 20. A paginated server-side exploration API can extend search across all groups when needed. The engine scans the configured bounded source on full refresh and does not use a persistent cache or warehouse.
+- Product/customer rankings limit initial payloads to the top 100 and bottom 20, plus important prior-only groups. Server-side search can locate matching groups outside the initial selection. The engine scans the configured bounded source on full refresh and does not use a persistent cache or warehouse.
 - Periodic refresh is not real-time. Source schedule, success, failure and freshness metadata are explicit. The dashboard does not invent an expected refresh interval for manually imported files.
 - The existing AI assistant uses live Gemini when configured. The new metric tool is covered with deterministic and mocked-agent tests. Real Gemini, Google Sheets and the remote CI container require their respective runtime credentials or environment.

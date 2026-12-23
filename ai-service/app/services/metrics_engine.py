@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import jdatetime
 
 from app.database import get_connection, normalize_workspace_id
+from app.text_normalization import normalize_search_text
 from app.services.semantic_layer import (
     MetricsError, SemanticModel, NET_AMOUNT_NAMES, build_model, load_catalog, load_settings,
 )
@@ -37,6 +38,30 @@ METRICS = {
     "returning_customers": Metric("مشتریان بازگشتی", "مشتریانی که در داده تاریخی پیش از شروع بازه نیز خرید داشته‌اند.", "count"),
     "products_sold": Metric("تعداد کالای فروخته‌شده", "مجموع تعداد ثبت‌شده کالا در سطرهای فروش.", "quantity"),
     "purchase_frequency": Metric("میانگین خرید مشتری", "تعداد سفارش یکتای مشتریان تقسیم بر تعداد مشتری یکتا.", "count"),
+}
+ENGLISH_METRIC_LABELS = {
+    "total_sales": "Recorded sales", "net_revenue": "Net revenue",
+    "order_count": "Order count", "average_order_value": "Average order value",
+    "total_cost": "Total recorded cost", "gross_profit": "Gross profit",
+    "gross_margin": "Gross margin", "net_profit": "Net profit",
+    "unique_customers": "Unique customers", "new_customers": "New customers",
+    "returning_customers": "Returning customers", "products_sold": "Units sold",
+    "purchase_frequency": "Purchase frequency",
+}
+ENGLISH_METRIC_DESCRIPTIONS = {
+    "total_sales": "Sum of recorded sales amounts across all statuses.",
+    "net_revenue": "Revenue according to confirmed definitions and eligible order status.",
+    "order_count": "Distinct invoice or order IDs in the period.",
+    "average_order_value": "Recorded sales divided by unique orders in the same period.",
+    "total_cost": "Total costs according to source definition and unit.",
+    "gross_profit": "Net revenue less related cost of goods sold.",
+    "gross_margin": "Gross profit divided by positive net revenue, as a percentage.",
+    "net_profit": "Net revenue less all confirmed direct and indirect expenses.",
+    "unique_customers": "Distinct customer IDs in the period.",
+    "new_customers": "Customers whose first observed purchase falls in this period.",
+    "returning_customers": "Customers with an observed purchase before this period.",
+    "products_sold": "Total recorded quantity in sales rows.",
+    "purchase_frequency": "Unique customer orders divided by unique customers.",
 }
 
 PAGE_METRICS = {
@@ -102,11 +127,19 @@ def _ratio(numerator, denominator, multiplier=1) -> Decimal | None:
     return Decimal(numerator) * multiplier / Decimal(denominator)
 
 
+def purchase_rows(model: SemanticModel, rows: list[dict]) -> list[dict]:
+    """Apply the confirmed completed-order definition to purchase activity."""
+    if model.net_mode == "completed":
+        return [row for row in rows if row["status"] and row["status"].casefold() == model.net_status]
+    return rows
+
+
 def _first_seen(model: SemanticModel) -> dict[str, date]:
     result = {}
-    if not model.dates_valid or any(not row["customer"] for row in model.rows):
+    rows = purchase_rows(model, model.rows)
+    if not model.dates_valid or any(not row["customer"] for row in rows):
         return result
-    for row in model.rows:
+    for row in rows:
         customer, when = row["customer"], row["date"]
         if customer not in result or when < result[customer]:
             result[customer] = when
@@ -143,11 +176,13 @@ def calculate_metrics(model: SemanticModel, rows: list[dict], start: date | None
                 values["net_profit"] = values["net_revenue"] - values["total_cost"]
             elif values["gross_profit"] is not None:
                 values["net_profit"] = values["gross_profit"] - _sum(rows, "operating_expense")
-    values["unique_customers"] = _distinct(rows, "customer")
-    values["purchase_frequency"] = _ratio(values["order_count"], values["unique_customers"]) if "customer" not in model.blocked_dimensions else None
-    values["products_sold"] = _sum(rows, "quantity") if "quantity" in model.roles else None
+    purchases = purchase_rows(model, rows)
+    values["unique_customers"] = (_distinct(purchases, "customer") if purchases else 0) if model.customer_valid else None
+    purchase_count = (_distinct(purchases, "invoice") if purchases else 0) if model.invoice_valid else None
+    values["purchase_frequency"] = _ratio(purchase_count, values["unique_customers"]) if "customer" not in model.blocked_dimensions else None
+    values["products_sold"] = _sum(purchases, "quantity") if "quantity" in model.roles else None
     if first_seen and start and model.history_start and model.history_start <= start - timedelta(days=30) and values["unique_customers"] is not None:
-        customers = {row["customer"] for row in rows}
+        customers = {row["customer"] for row in purchases}
         new = sum(first_seen[customer] >= start for customer in customers)
         values["new_customers"] = new
         values["returning_customers"] = len(customers) - new
@@ -235,7 +270,28 @@ def _metric_output(model, current, previous, capabilities) -> list[dict]:
             percentage = None  # margins compare in percentage points
         enabled = value is not None or capabilities[key] is not None
         reason = None if value is not None else "در این بازه داده کافی وجود ندارد." if enabled else "ستون‌ها یا تعریف معتبر برای محاسبه این شاخص کافی نیست."
-        result.append({"id": key, "label": metric.label, "description": metric.description, "unit": _unit(model, metric), "available": enabled, "value": json_number(value), "previous": json_number(prior), "change": delta, "change_percent": percentage, "reason": reason})
+        label, description, label_en = metric.label, metric.description, ENGLISH_METRIC_LABELS[key]
+        description_en = ENGLISH_METRIC_DESCRIPTIONS[key]
+        if key == "products_sold":
+            if model.net_mode == "completed":
+                description = "مجموع تعداد کالا در سفارش‌های تکمیل‌شده."
+                description_en = "Total quantity in completed orders."
+            else:
+                label = "تعداد کالای ثبت‌شده"
+                label_en = "Recorded units"
+        if key in ("unique_customers", "new_customers", "returning_customers", "purchase_frequency") and model.net_mode == "completed":
+            description += " فقط سفارش‌های تکمیل‌شده."
+            description_en += " Completed orders only."
+        elif key == "new_customers" and model.net_mode == "none":
+            label = "مشتریان تازه ثبت‌شده"
+            label_en = "Newly recorded customers"
+            description = "مشتریانی که اولین سفارش ثبت‌شده آن‌ها در همین بازه است."
+            description_en = "Customers whose first recorded order falls in this period."
+        elif key == "returning_customers" and model.net_mode == "none":
+            description = "مشتریانی که قبل از شروع بازه نیز سفارش ثبت‌شده داشته‌اند."
+            description_en = "Customers with recorded orders before this period."
+        reason_en = None if value is not None else "Not enough data in this period." if enabled else "Required columns or a validated definition are missing."
+        result.append({"id": key, "label": label, "label_en": label_en, "description": description, "description_en": description_en, "unit": _unit(model, metric), "available": enabled, "value": json_number(value), "previous": json_number(prior), "change": delta, "change_percent": percentage, "reason": reason, "reason_en": reason_en})
     return result
 
 
@@ -268,9 +324,12 @@ def filter_token(workspace: str, dimension: str, key: str) -> str:
     return hashlib.sha256(f"{workspace}\0{dimension}\0{key}".encode()).hexdigest()
 
 
-def _breakdowns(workspace, model, rows, previous_rows, period, first_seen, filter_dimension) -> dict:
+def _breakdowns(workspace, model, rows, previous_rows, period, first_seen, filter_dimension, requested_metric=None, rank_search=None, rank_dimension=None) -> dict:
     breakdowns = {}
+    search_term = normalize_search_text(rank_search) if rank_search else ""
     for dimension, label in DIMENSIONS.items():
+        if rank_dimension and rank_dimension != dimension:
+            continue
         if not rows or not all(row.get(dimension) for row in rows):
             continue
         groups = defaultdict(list)
@@ -284,29 +343,36 @@ def _breakdowns(workspace, model, rows, previous_rows, period, first_seen, filte
         # those amounts by grouping on an unrelated dimension.
         blocked = filter_dimension if filter_dimension in model.blocked_dimensions else dimension
         overall = calculate_metrics(model, rows, period["start"], first_seen, blocked)
-        rank_metric = next((key for key in ("net_revenue", "total_sales", "products_sold", "order_count", "unique_customers") if overall[key] is not None), None)
+        rank_metric = requested_metric if requested_metric and overall[requested_metric] is not None else next((key for key in ("net_revenue", "total_sales", "products_sold", "order_count", "unique_customers") if overall[key] is not None), None)
         if rank_metric is None:
             continue
         # Rank with compact (value, key) pairs. Only materialize the full metric
         # and comparison payload for the bounded visible groups.
         ranking = []
         for key, group in groups.items():
+            if search_term and search_term not in normalize_search_text(f"{group[0].get(dimension + '_label') or key} {key}"):
+                continue
             rank = calculate_metrics(model, group, period["start"], first_seen, blocked)[rank_metric]
             if rank is not None:
                 ranking.append((rank, key))
         top = heapq.nlargest(100, ranking)
         bottom = heapq.nsmallest(20, ranking) if len(ranking) > 100 else []
-        wanted = list(dict.fromkeys(key for _, key in top + list(reversed(bottom))))
+        # Preserve groups observed only in the comparison period. Their current
+        # activity is unknown, rather than a fabricated zero.
+        prior_only = [(calculate_metrics(model, group, period["previous_start"], first_seen, blocked)[rank_metric], key)
+                      for key, group in previous_groups.items() if key not in groups and (not search_term or search_term in normalize_search_text(f"{group[0].get(dimension + '_label') or key} {key}"))]
+        prior_top = heapq.nlargest(20, ((rank, key) for rank, key in prior_only if rank is not None))
+        wanted = list(dict.fromkeys(key for _, key in top + list(reversed(bottom)) + prior_top))
         entries = []
         for key in wanted:
-            group = groups[key]
+            group = groups.get(key, [])
             values = calculate_metrics(model, group, period["start"], first_seen, blocked)
             prior = calculate_metrics(model, previous_groups.get(key, []), period["previous_start"], first_seen, blocked)
-            display = group[0].get(dimension + "_label") or key
-            revenue_key = "net_revenue" if values["net_revenue"] is not None else "total_sales"
+            display = (group or previous_groups[key])[0].get(dimension + "_label") or key
+            revenue_key = "net_revenue" if overall["net_revenue"] is not None else "total_sales"
             delta, change = _comparison(values[revenue_key], prior[revenue_key])
-            entries.append({"key": filter_token(workspace, dimension, key), "identifier": key, "label": display, "values": {name: json_number(value) for name, value in values.items()}, "previous": {name: json_number(value) for name, value in prior.items()}, "revenue_metric": revenue_key, "change": delta, "change_percent": change})
-        breakdowns[dimension] = {"label": label, "metric": rank_metric, "unit": _unit(model, METRICS[rank_metric]), "total_groups": len(groups), "rows": entries}
+            entries.append({"key": filter_token(workspace, dimension, key), "identifier": key, "label": display, "observed_current": bool(group), "values": {name: json_number(value) for name, value in values.items()}, "previous": {name: json_number(value) for name, value in prior.items()}, "revenue_metric": revenue_key, "change": delta, "change_percent": change})
+        breakdowns[dimension] = {"label": label, "metric": rank_metric, "unit": _unit(model, METRICS[rank_metric]), "total_groups": len(groups.keys() | previous_groups.keys()), "rows": entries}
     return breakdowns
 
 
@@ -373,6 +439,10 @@ def _insights(metrics, breakdowns, status, current_rows, previous_rows, historic
     if drops:
         worst = min(drops, key=lambda item: item["change_percent"])
         insights.append({"kind": "product_decline", "label": worst["label"], "percent": worst["change_percent"], "metric_id": worst["revenue_metric"]})
+    inactive = [item for item in products if not item["observed_current"] and (item["previous"]["order_count"] or 0) >= 3]
+    if inactive:
+        largest = max(inactive, key=lambda item: item["previous"].get(item["revenue_metric"]) or 0)
+        insights.append({"kind": "product_no_activity", "label": largest["label"]})
     if historical and not any(item.get("metric_id") == historical["metric_id"] for item in insights):
         insights.append(historical)
     for item in status["sources"]:
@@ -381,9 +451,11 @@ def _insights(metrics, breakdowns, status, current_rows, previous_rows, historic
     return insights[:5]
 
 
-def dashboard(workspace: str, start: str | None = None, end: str | None = None, calendar: str = "gregorian", dimension: str | None = None, value: str | None = None, today: date | None = None, include_details: bool = True, preset: str | None = None) -> dict:
+def dashboard(workspace: str, start: str | None = None, end: str | None = None, calendar: str = "gregorian", dimension: str | None = None, value: str | None = None, today: date | None = None, include_details: bool = True, preset: str | None = None, rank_metric: str | None = None, rank_search: str | None = None, rank_dimension: str | None = None) -> dict:
     ws = normalize_workspace_id(workspace)
     if calendar not in ("jalali", "gregorian") or bool(dimension) != bool(value) or dimension and dimension not in DIMENSIONS:
+        raise MetricsError("فیلتر یا نوع تقویم معتبر نیست.")
+    if rank_metric is not None and rank_metric not in METRICS:
         raise MetricsError("فیلتر یا نوع تقویم معتبر نیست.")
     conn = get_connection(True)
     try:
@@ -417,7 +489,7 @@ def dashboard(workspace: str, start: str | None = None, end: str | None = None, 
     previous = calculate_metrics(model, previous_rows, period["previous_start"], first_seen, dimension)
     capabilities = calculate_metrics(model, model.rows, period["start"], first_seen)
     items = _metric_output(model, current, previous, capabilities)
-    breakdowns = _breakdowns(ws, model, rows, previous_rows, period, first_seen, dimension) if include_details else {}
+    breakdowns = _breakdowns(ws, model, rows, previous_rows, period, first_seen, dimension, rank_metric, rank_search, rank_dimension) if include_details else {}
     available = {item["id"] for item in items if item["available"]}
     page_config = {page: [key for key in keys if key in available] for page, keys in PAGE_METRICS.items()}
     # Count-only data should not enable unrelated financial or product pages.
@@ -428,4 +500,4 @@ def dashboard(workspace: str, start: str | None = None, end: str | None = None, 
     return {"workspace_id": ws, "workspace_name": workspace_row["name"] if workspace_row else ws, "dataset": {"id": model.fact.id, "name": model.fact.name, "row_count": model.fact.row_count, "granularity": model.row_grain, "amount_grain": model.amount_basis, "roles": model.roles} if model.fact else None,
             "datasets": [{"id": dataset.id, "name": dataset.name, "row_count": dataset.row_count, "columns": [{"name": name, "label": column.get("original_name") or name, "type": column["sqlite_type"]} for name, column in dataset.columns.items()]} for dataset in catalog],
             "config": config.model_dump(), "relationships": model.relationships, "warnings": model.warnings, "period": _period_json(period), "filter": {"dimension": dimension, "value": value, "label": filter_label} if dimension else None,
-            "metrics": items, "pages": page_config, "series": _series(model, rows, previous_rows, period, first_seen, dimension) if include_details else {"grain": None, "points": []}, "breakdowns": breakdowns, "status": status, "insights": _insights(items, breakdowns, status, rows, previous_rows, _historical_insight(model, items, rows, filtered_rows, period, first_seen, dimension)) if include_details else []}
+            "metrics": items, "pages": page_config, "series": _series(model, rows, previous_rows, period, first_seen, dimension) if include_details and rank_search is None else {"grain": None, "points": []}, "breakdowns": breakdowns, "status": status, "insights": _insights(items, breakdowns, status, rows, previous_rows, _historical_insight(model, items, rows, filtered_rows, period, first_seen, dimension)) if include_details and rank_search is None else []}

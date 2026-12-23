@@ -28,7 +28,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="Analytics Backend API Gateway",
+    title="Glance API Gateway",
     version="1.0.0",
     description="Authenticated gateway connecting the frontend to the AI Analytics Service.",
     lifespan=lifespan,
@@ -47,6 +47,7 @@ app.add_middleware(
 class ChatQueryPayload(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     workspace_id: str = Field(default="default")
+    dashboard_context: dict[str, Any] | None = None
 
 
 class LoginPayload(BaseModel):
@@ -157,7 +158,10 @@ async def get_schema(request: Request, workspace_id: str = Query(default="defaul
 @app.post("/api/chat")
 async def ask_question(request: Request, payload: ChatQueryPayload) -> Any:
     workspace = authorize_workspace(request, payload.workspace_id)
-    return await ai_client.post_json("/chat", payload={"question": payload.question, "workspace_id": workspace}, workspace_id=workspace)
+    body = {"question": payload.question, "workspace_id": workspace}
+    if payload.dashboard_context is not None:
+        body["dashboard_context"] = payload.dashboard_context
+    return await ai_client.post_json("/chat", payload=body, workspace_id=workspace)
 
 
 @app.get("/api/sources")
@@ -198,7 +202,7 @@ async def metrics(request: Request, view: str, workspace_id: str = Query(default
     if view not in {"dashboard", "available", "summary", "series", "breakdowns", "status", "config"}:
         raise HTTPException(404, "مسیر پیدا نشد.")
     ws = authorize_workspace(request, workspace_id)
-    params = {key: request.query_params[key] for key in ("start", "end", "calendar", "dimension", "value", "preset") if key in request.query_params}
+    params = {key: request.query_params[key] for key in ("start", "end", "calendar", "dimension", "value", "preset", "rank_metric") if key in request.query_params}
     return await ai_client.get(f"/metrics/{view}", {**params, "workspace_id": ws}, ws)
 
 
@@ -206,3 +210,9 @@ async def metrics(request: Request, view: str, workspace_id: str = Query(default
 async def dashboard_config(request: Request, payload: dict[str, Any], workspace_id: str = Query(default="default")):
     ws = authorize_workspace(request, workspace_id)
     return await ai_client.post_json("/metrics/config", payload, ws, {"workspace_id": ws})
+
+
+@app.post("/api/metrics/rank-search")
+async def dashboard_rank_search(request: Request, payload: dict[str, Any], workspace_id: str = Query(default="default")):
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.post_json("/metrics/rank-search", payload, ws, {"workspace_id": ws})

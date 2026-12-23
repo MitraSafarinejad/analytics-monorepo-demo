@@ -105,6 +105,10 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .prompt-chip:hover:not(:disabled) { border-color: var(--olive); background: var(--surface-alt); }
 .prompt-chip:disabled { opacity: .65; }
 .composer-area { padding: 12px max(24px, calc((100% - 950px) / 2)) 18px; }
+.assistant-scope { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.assistant-scope input { accent-color: var(--primary); width: 18px; height: 18px; }
+.assistant-scope-summary { color: var(--muted); font-size: 12px; margin-block: 0 8px; overflow-wrap: anywhere; }
+.assistant-scope-summary:empty { display: none; }
 .chat-composer { display: flex; gap: 12px; align-items: flex-end; padding: 12px; background: white; border: 1px solid #cbd1cb; border-radius: 13px; box-shadow: 0 3px 12px #262b270a; }
 .chat-composer:focus-within { border-color: var(--primary); }
 .chat-composer textarea { flex: 1; min-width: 0; resize: vertical; max-height: 180px; min-height: 52px; padding: 8px; border: 0; background: transparent; color: var(--text); font-size: 15px; outline: none; }
@@ -192,7 +196,7 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .ai-answer code { background: var(--surface-alt); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
 [dir="rtl"], [lang="fa"] { font-family: "Vazirmatn", Tahoma, "Segoe UI", sans-serif; }
 
-/* Source management uses the existing Mizan palette and a compact RTL reading order. */
+/* Source management uses the Glance palette and a compact reading order. */
 [dir="rtl"] .main-nav a[aria-current="page"] { box-shadow: inset -3px 0 var(--olive); }
 [dir="rtl"] h1, [dir="rtl"] h2 { letter-spacing: 0; line-height: 1.45; }
 .source-heading-row, .source-entry-head, .wizard-header, .wizard-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -244,6 +248,20 @@ button:disabled, select:disabled { cursor: not-allowed; }
 .wizard-table small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
 .wizard-table .mapping-table td:nth-child(2) { min-width: 190px; }
 .wizard-table .mapping-table :is(td,th):nth-child(n+3) { min-width: 65px; text-align: center; }
+.language-control { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.language-control select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; min-height: 34px; padding: 5px 8px; font: inherit; max-width: 110px; }
+@media (max-width: 740px) {
+  .wizard-table .mapping-table, .mapping-table tbody { display: block; width: 100%; }
+  .mapping-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mapping-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; }
+  .wizard-table .mapping-table td { min-width: 0 !important; padding: 9px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; text-align: start !important; }
+  .mapping-table td:nth-child(1), .mapping-table td:nth-child(2) { grid-column: 1 / -1; }
+  .mapping-table td[data-label]::before { content: attr(data-label); font-size: 12px; color: var(--muted); }
+  .mapping-table td select { width: 100%; min-width: 0; }
+  .mapping-table td input[type=checkbox] { width: 22px; height: 22px; }
+  .topbar-actions { flex-wrap: wrap !important; justify-content: flex-end; }
+  .language-control select { max-width: 86px; }
+}
 .wizard-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
 .source-counts { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); margin: 0; }
 .source-counts dd { color: var(--olive); font-size: 23px; font-weight: 700; margin-top: 4px; }

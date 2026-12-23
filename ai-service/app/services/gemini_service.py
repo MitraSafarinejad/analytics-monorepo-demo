@@ -36,6 +36,7 @@ class GeminiService:
         temperature: float = 0.15,
         disable_tool_calls: bool = False,
         timeout_seconds: float | None = None,
+        required_tool: str | None = None,
     ) -> Any:
         client = self._get_client()
         timeout = min(timeout_seconds or settings.gemini_request_timeout_seconds, settings.gemini_request_timeout_seconds)
@@ -50,6 +51,10 @@ class GeminiService:
             if disable_tool_calls:
                 config_kwargs["tool_config"] = types.ToolConfig(
                     function_calling_config=types.FunctionCallingConfig(mode="NONE")
+                )
+            elif required_tool:
+                config_kwargs["tool_config"] = types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(mode="ANY", allowed_function_names=[required_tool])
                 )
 
         config = types.GenerateContentConfig(**config_kwargs)

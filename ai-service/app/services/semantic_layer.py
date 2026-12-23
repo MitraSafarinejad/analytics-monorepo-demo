@@ -177,6 +177,7 @@ class SemanticModel:
     dates_valid: bool = False
     history_start: date | None = None
     invoice_valid: bool = False
+    customer_valid: bool = False
     revenue_valid: bool = False
     net_valid: bool = False
     cost_valid: bool = False
@@ -355,6 +356,10 @@ def build_model(conn, workspace: str, catalog: list[Dataset], config: DashboardS
     if model.net_mode == "completed" and ("status" not in roles or any(not row["status"] for row in model.rows)):
         model.net_mode = "none"
         model.warnings.append("وضعیت بعضی سفارش‌ها مشخص نیست؛ درآمد خالص قابل محاسبه نیست.")
+    model.customer_valid = bool("customer" in roles and all(
+        row["customer"] for row in model.rows
+        if model.net_mode != "completed" or row["status"].casefold() == model.net_status
+    ))
     model.cost_basis = config.cost_mode
     if model.cost_basis == "auto":
         if roles.get("cost") == "unit_cost" or any(row["joined_unit_cost"] is not None for row in model.rows):

@@ -2,6 +2,7 @@
 from decimal import Decimal, InvalidOperation
 import re
 from typing import Any
+from app.services.metrics_engine import METRICS, ENGLISH_METRIC_LABELS
 
 
 _TRANSLATION = str.maketrans(
@@ -86,6 +87,7 @@ class NumericEvidence:
     value: Decimal
     dates: frozenset[str] = frozenset()
     statistic: str | None = None
+    unit: str | None = None
 
 
 def _extract_sql_evidence(results: list[dict[str, Any]]) -> tuple[list[NumericEvidence], set[str], set[str]]:
@@ -93,6 +95,21 @@ def _extract_sql_evidence(results: list[dict[str, Any]]) -> tuple[list[NumericEv
     dates: set[str] = set()
     columns: set[str] = set()
     for result in results:
+        metric_units = {metric["id"]: metric.get("unit") for metric in result.get("metrics", []) if "id" in metric}
+        if result.get("source") == "deterministic_metrics_engine":
+            period_dates = frozenset(date for value in result.get("period", {}).values() if isinstance(value, str) for date in _dates(value))
+            dates.update(period_dates)
+            for metric in result.get("metrics", []):
+                metric_id = metric["id"]
+                for field, column, unit in (("value", metric_id, metric.get("unit")),
+                                            ("display_value", metric_id + "_toman", metric.get("display_unit")),
+                                            ("previous", f"previous_{metric_id}", metric.get("unit")),
+                                            ("display_previous", f"previous_{metric_id}_toman", metric.get("display_unit")),
+                                            ("change_percent", f"change_percent_{metric_id}", "percent")):
+                    value = metric.get(field)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        columns.add(column)
+                        evidence.append(NumericEvidence(column, Decimal(str(value)), period_dates, unit=unit))
         for row in result.get("rows", []):
             row_dates = frozenset(date for value in row.values() if isinstance(value, str) for date in _dates(value))
             dates.update(row_dates)
@@ -102,7 +119,13 @@ def _extract_sql_evidence(results: list[dict[str, Any]]) -> tuple[list[NumericEv
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     number = Decimal(str(value))
                     if number.is_finite():
-                        evidence.append(NumericEvidence(column, number, row_dates))
+                        metric_id = column.removeprefix("previous_").removeprefix("change_percent_").removesuffix("_toman")
+                        unit = metric_units.get(metric_id)
+                        if unit and column.endswith("_toman"):
+                            unit = "toman"
+                        elif unit and column.startswith("change_percent_"):
+                            unit = "percent"
+                        evidence.append(NumericEvidence(column, number, row_dates, unit=unit))
         # Dates explicitly used in SQL filters can also establish the reporting period.
         for literal in re.findall(r"'([^']*)'", result.get("sql") or ""):
             dates.update(_dates(literal))
@@ -119,6 +142,29 @@ def _extract_sql_evidence(results: list[dict[str, Any]]) -> tuple[list[NumericEv
 
 
 def _column_labels(column: str) -> set[str]:
+    base = column.removesuffix("_toman")
+    previous = base.startswith("previous_")
+    change = base.startswith("change_percent_")
+    metric_id = base.removeprefix("previous_").removeprefix("change_percent_")
+    if metric_id in METRICS:
+        label = _normalize(METRICS[metric_id].label)
+        english = metric_id.replace("_", " ")
+        aliases = {english, label, ENGLISH_METRIC_LABELS[metric_id].lower()}
+        if metric_id == "total_sales":
+            aliases.update({"recorded sales", "sales", "فروش", "فروش ثبت شده", "مجموع فروش"})
+        if metric_id == "net_revenue":
+            aliases.update({"net revenue", "درآمد خالص", "فروش خالص"})
+        if metric_id == "order_count":
+            aliases.update({"orders", "order", "number of orders", "تعداد سفارش ها", "سفارش"})
+        if metric_id == "products_sold":
+            aliases.update({"recorded units", "units", "quantity", "تعداد کالای ثبت شده"})
+        if metric_id == "new_customers":
+            aliases.update({"newly recorded customers", "مشتریان تازه ثبت شده"})
+        if previous:
+            return {f"previous {alias}" for alias in aliases} | {f"{alias} دوره قبل" for alias in aliases}
+        if change:
+            return {f"change in {alias}" for alias in aliases} | {f"تغییر {alias}" for alias in aliases}
+        return aliases
     words = re.findall(r"\w+", _normalize(column).replace("_", " "))
     labels = {" ".join(words)} if words else set()
     for word in words:
@@ -224,6 +270,8 @@ def _matches_sql_claim(
     claim: NumericClaim, clause: str, evidence: list[NumericEvidence], known_columns: set[str]
 ) -> tuple[bool, bool]:
     columns = _nearest_columns(clause, claim, known_columns)
+    currency_match = re.match(r"\s*\**\s*(toman|rial|تومان|ریال)\b", clause[claim.end:])
+    currency = {"toman": "toman", "تومان": "toman", "rial": "rial", "ریال": "rial"}.get(currency_match.group(1)) if currency_match else None
     if not columns and set(_METRIC_ALIASES) & _context_terms(clause):
         # The answer names a recognized metric that has no corresponding SQL column.
         return False, False
@@ -233,6 +281,8 @@ def _matches_sql_claim(
         if columns and item.column not in columns:
             continue
         if item.statistic and item.statistic not in statistics:
+            continue
+        if currency and item.unit and item.unit != currency:
             continue
         if claim_dates and item.dates and not any(_date_matches(date, item.dates) for date in claim_dates):
             continue

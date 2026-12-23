@@ -1,4 +1,4 @@
-/* Mizan's monitoring workspace: forest-green analytics, quiet surfaces and
+/* Glance's monitoring workspace: forest-green analytics, quiet surfaces and
    a clear reading order. Shared tokens retain the existing application chrome. */
 :root {
   --dash-ink: #203d34;
@@ -218,3 +218,28 @@
   .dash-filter-main { grid-template-columns: 1fr; }
   .dash-filter-panel .dash-date-preset { grid-column: auto; }
 }
+
+/* Keep the six primary measures balanced on typical laptop displays. */
+@media (min-width: 741px) and (max-width: 1319px) {
+  .kpi-grid[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi-grid[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpi-card { min-height: 132px; }
+}
+@media (min-width: 741px) and (max-width: 960px) {
+  .kpi-grid[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.dash-freshness small, .dash-filter-caption, .kpi-no-change, .kpi-absolute { font-size: 12px; }
+.rank-filter-button, .dash-text-link, .dash-table th button { min-height: 26px; }
+.dash-tabs button { min-height: 30px; }
+.series-data { margin-top: 12px; }
+.series-data summary, .missing-metrics summary { cursor: pointer; font-weight: 600; color: var(--dash-primary); }
+.series-data .table-wrap { max-height: 300px; margin-top: 8px; overflow: auto; }
+.missing-metrics ul { padding-inline-start: 22px; margin-block: 10px; }
+.missing-metrics p, .missing-metrics li { color: var(--dash-muted); font-size: 13px; margin-block: 8px; }
+.customer-totals { display: flex; flex-wrap: wrap; gap: 12px; color: var(--dash-muted); font-size: 14px; }
+.rank-metric-label { font-size: 12px; min-width: 115px; display: flex; align-items: center; gap: 5px; }
+.rank-metric-label select { min-width: 0; max-width: 170px; min-height: 34px; padding: 5px; border: 1px solid var(--dash-line); border-radius: 6px; background: white; color: var(--dash-ink); font: inherit; }
+[dir="ltr"] .dash-date-preset { flex-basis: 185px; }
+[dir="ltr"] .main-nav a[aria-current="page"] { box-shadow: inset 3px 0 var(--dash-primary); }
+[dir="ltr"] .date-input-wrap input { padding-inline: 10px !important; }
+[dir="ltr"] .dash-source-name strong { text-align: start; }

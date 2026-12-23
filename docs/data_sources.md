@@ -1,6 +1,6 @@
 # Data ingestion and synchronization
 
-The data source manager is the normal structured-data entry point in Mizan. It supports Persian and English CSV, XLSX and XLS files and read-only Google Sheets connections. The existing analytical tables, schema API, read-only SQL boundary and knowledge document imports remain compatible.
+The data source manager is the normal structured-data entry point in Glance. It supports Persian and English CSV, XLSX and XLS files and read-only Google Sheets connections. The existing analytical tables, schema API, read-only SQL boundary and knowledge document imports remain compatible.
 
 ## Architecture
 
@@ -73,7 +73,7 @@ The wizard stores a bounded, workspace-scoped preview session in SQLite for 60 m
 1. In a Google Cloud project, enable the Sheets API and create a dedicated service account for each business workspace. Do not enable domain-wide delegation.
 2. Provision the service credential file on the AI service host using restricted filesystem permissions. Keep credentials outside the repository and all upload directories. In production prefer managed secret storage and short-lived/managed credentials when available.
 3. Configure `SHEETS_CREDENTIALS_FILES` in the server environment as a JSON mapping of workspace IDs to credential file paths, e.g. `{"sales":"/run/secrets/sales-sheets.json"}`. On Docker mount each corresponding file read-only via an environment-specific Compose override. A distinct service account identity is enforced per configured workspace.
-4. Open the source wizard, choose Google Sheets, and copy the displayed service-account email. In Sheets, share the spreadsheet with that email as **Viewer**. Paste the spreadsheet link into Mizan and choose the worksheet.
+4. Open the source wizard, choose Google Sheets, and copy the displayed service-account email. In Sheets, share the spreadsheet with that email as **Viewer**. Paste the spreadsheet link into Glance and choose the worksheet.
 5. Confirm the column mapping and unique record key. The default proposed frequency is daily; manual, 15-minute, hourly, 6-hour and weekly options are also available. Scheduling is enabled only for an incremental source with a confirmed key.
 
 The connector obtains a token with `spreadsheets.readonly` and calls only the fixed Google Sheets API host. It reads formatted cell values (preserving displayed identifiers and currencies) and never executes formulas locally or writes back. The source read is bounded by the configured size, row, column and cell limits. Transient network and quota errors are retried with bounded exponential backoff. A data sync is a periodic snapshot read followed by incremental database changes; it is not real-time or a Google change feed. See [Google service account sharing](https://developers.google.com/workspace/guides/create-credentials), [Sheets scopes](https://developers.google.com/workspace/sheets/api/scopes) and [quota limits](https://developers.google.com/workspace/sheets/api/limits).
