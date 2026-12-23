@@ -57,7 +57,8 @@ jobs:
       - run: node --check frontend/dashboard.js
       - run: node --check frontend/locales.js
   browser-onboarding:
-    runs-on: ubuntu-latest
+    # Match the Noble container to the runner's cached Python builds.
+    runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright/python:v1.51.0-noble
       options: --ipc=host
@@ -69,6 +70,7 @@ jobs:
       - name: Install Python dependencies
         shell: bash
         run: |
+          python -c "import ssl; print(ssl.OPENSSL_VERSION)"
           python -m pip --version
           # A transient download error must not bypass pip's integrity checks.
           python -m pip install --retries 10 --timeout 60 -r ai-service/requirements.txt -r backend/requirements.txt -r tests/e2e/requirements.txt ||
