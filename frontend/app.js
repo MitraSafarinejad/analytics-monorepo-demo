@@ -9,7 +9,12 @@ const chartInstances = new Map();
 
 let chartCounter = 0;
 const pages = {
-  analyst: "تحلیلگر هوشمند",
+  overview: "نمای کلی",
+  sales: "فروش",
+  finance: "مالی",
+  customers: "مشتریان",
+  products: "محصولات",
+  analyst: "دستیار هوشمند",
   datasets: "منابع داده",
   knowledge: "دانش کسب‌وکار",
   settings: "تنظیمات",
@@ -18,9 +23,10 @@ const pages = {
 function showPage() {
   const requested = window.location.hash.slice(1);
   if (requested === "main-content") return;
-  const page = Object.hasOwn(pages, requested) ? requested : "analyst";
+  const page = Object.hasOwn(pages, requested) ? requested : "overview";
+  const sectionPage = dashboardPages.includes(page) ? "overview" : page;
   document.querySelectorAll(".page").forEach(section => {
-    section.hidden = section.id !== `page-${page}`;
+    section.hidden = section.id !== `page-${sectionPage}`;
   });
   document.querySelectorAll("[data-page-link]").forEach(link => {
     if (link.dataset.pageLink === page) link.setAttribute("aria-current", "page");
@@ -31,14 +37,15 @@ function showPage() {
   document.getElementById("main-nav").classList.remove("is-open");
   document.getElementById("menu-toggle").setAttribute("aria-expanded", "false");
   if (page === "datasets" && workspaceId) loadSources();
+  dashboardPageChanged(page);
   if (page === "analyst") requestAnimationFrame(() => {
     for (const chart of chartInstances.values()) chart.resize();
   });
 }
 
 function updateCount(kind, count) {
-  document.getElementById(`${kind}-count`).textContent = String(count);
-  document.getElementById(`analyst-${kind}-count`).textContent = String(count);
+  document.getElementById(`${kind}-count`).textContent = Number(count).toLocaleString("fa-IR");
+  document.getElementById(`analyst-${kind}-count`).textContent = Number(count).toLocaleString("fa-IR");
   document.getElementById(`analyst-${kind}-label`).textContent = kind === "dataset" ? "جدول داده" : "سند";
 }
 
@@ -270,6 +277,7 @@ function clearWorkspace() {
   uploadBusy = false;
   updateFileName("kb");
   resetSources();
+  resetDashboard();
 }
 
 function applySession(session) {
@@ -300,6 +308,7 @@ function applySession(session) {
     loadDatasets();
     loadKBDocuments();
     loadSources();
+    refreshDashboard();
   }
 }
 
@@ -365,6 +374,7 @@ async function loadDatasets() {
     const datasets = await fetchJson(`${API_BASE}/datasets?${workspaceQuery()}`);
     if (generation !== workspaceGeneration) return;
     updateCount("dataset", datasets.length);
+    dashboardDataChanged(datasets);
 
     if (!datasets.length) {
       container.innerHTML = '<p class="empty-hint">هنوز جدول داده‌ای وارد نشده است. منبع داده اضافه کنید.</p>';
@@ -791,7 +801,8 @@ document.addEventListener("DOMContentLoaded", () => {
     event.currentTarget.setAttribute("aria-expanded", String(open));
   });
   document.querySelectorAll(".main-nav a, .brand").forEach(link => {
-    link.addEventListener("click", () => {
+    link.addEventListener("click", event => {
+      if (link.getAttribute("aria-disabled") === "true") { event.preventDefault(); return; }
       document.getElementById("main-nav").classList.remove("is-open");
       document.getElementById("menu-toggle").setAttribute("aria-expanded", "false");
     });
@@ -799,7 +810,7 @@ document.addEventListener("DOMContentLoaded", () => {
   showPage();
   document.getElementById("refresh-btn").addEventListener("click", () => {
     if (!sessionState) initializeSession();
-    else { checkHealth(); loadDatasets(); loadKBDocuments(); loadSources(); }
+    else { checkHealth(); loadDatasets(); loadKBDocuments(); loadSources(); refreshDashboard(true); }
   });
   document.getElementById("workspace-select").addEventListener("change", event => {
     if (chatBusy || uploadBusy) return;
@@ -810,6 +821,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadDatasets();
     loadKBDocuments();
     loadSources();
+    refreshDashboard();
   });
   document.getElementById("login-form").addEventListener("submit", async event => {
     event.preventDefault();

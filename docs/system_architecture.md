@@ -23,6 +23,10 @@ Core engineering principles:
 
 ## 3. End-to-End Data & Request Flows
 
+### Business monitoring dashboard
+
+The default Persian dashboard reads the existing validated analytical tables and source revision metadata through the lightweight semantic layer and deterministic Metrics Engine. The read-only dashboard API shares a centralized registry with the AI assistant's metrics tool. For the architecture diagram, definitions, authorization boundary and UI polling workflow, see [Business monitoring dashboard](business_dashboard.md).
+
 ### 3.1 Structured Data Ingestion (`POST /api/datasets/upload`)
 The legacy upload endpoint remains compatible. New sources use the six-step source wizard, `DataConnector` interface, validation and transactional synchronization engine described in [Data ingestion and synchronization](data_sources.md). Exact repeated legacy uploads now return their existing dataset.
 1. `frontend` sends a multipart file (`CSV`, `XLSX`, `XLS`) to `backend`, which forwards it to `ai-service`.

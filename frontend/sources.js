@@ -222,7 +222,7 @@ async function wizardNext(w) {
   }
   if (w.step === 5) {
     w.result = await sourceApi("/commit", { ...payload(w), name: w.name.trim(), strategy: w.strategy, confirm_snapshot: w.confirmSnapshot, confirm_replace: w.replace, allow_rejected: w.allowRejected, interval_minutes: w.kind === "sheets" && w.strategy === "incremental" ? w.interval : 0 });
-    if (wizard === w) { await loadDatasets(); await loadSources(); }
+    if (wizard === w) { await loadDatasets(); await loadSources(); refreshDashboard(true); }
     return;
   }
   if (wizard === w) w.step++;
@@ -265,7 +265,7 @@ async function handleSourceAction(event) {
       await sourceApi(`/${item.id}/schedule`, { interval_minutes: Number(sourceEl(`schedule-${item.id}`).querySelector("select").value) });
       if (generation === workspaceGeneration) sourceMessage("زمان‌بندی ذخیره شد.");
     }
-    if (generation === workspaceGeneration) { await loadSources(); await loadDatasets(); }
+    if (generation === workspaceGeneration) { await loadSources(); await loadDatasets(); refreshDashboard(true); }
   } catch (error) {
     if (generation === workspaceGeneration) { sourceMessage(error.message, true); await loadSources(); }
   } finally { button.disabled = false; }

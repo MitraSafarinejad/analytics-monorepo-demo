@@ -191,3 +191,18 @@ async def source_action(request: Request, action: str, payload: dict[str, Any], 
 async def source_history(request: Request, source_id: int, workspace_id: str = Query(default="default")):
     ws = authorize_workspace(request, workspace_id)
     return await ai_client.get(f"/sources/{source_id}/history", {"workspace_id": ws}, ws)
+
+
+@app.get("/api/metrics/{view}")
+async def metrics(request: Request, view: str, workspace_id: str = Query(default="default")):
+    if view not in {"dashboard", "available", "summary", "series", "breakdowns", "status", "config"}:
+        raise HTTPException(404, "مسیر پیدا نشد.")
+    ws = authorize_workspace(request, workspace_id)
+    params = {key: request.query_params[key] for key in ("start", "end", "calendar", "dimension", "value", "preset") if key in request.query_params}
+    return await ai_client.get(f"/metrics/{view}", {**params, "workspace_id": ws}, ws)
+
+
+@app.post("/api/metrics/config")
+async def dashboard_config(request: Request, payload: dict[str, Any], workspace_id: str = Query(default="default")):
+    ws = authorize_workspace(request, workspace_id)
+    return await ai_client.post_json("/metrics/config", payload, ws, {"workspace_id": ws})

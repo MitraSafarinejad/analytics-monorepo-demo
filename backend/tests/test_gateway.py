@@ -105,3 +105,18 @@ def test_source_routes_workspace_and_file_limit(gateway, monkeypatch):
     assert client.post("/api/sources/unknown?workspace_id=sales", json={}).status_code == 404
     monkeypatch.setattr(settings, "max_upload_size_mb", 1)
     assert client.post("/api/sources/preview/file", files={"file": ("large.csv", b"x" * (1024 * 1024 + 1))}, data={"workspace_id": "sales"}).status_code == 413
+
+
+def test_metrics_routes_authorize_and_allowlist(gateway):
+    client, requests = gateway
+    assert client.get("/api/metrics/dashboard?workspace_id=sales").status_code == 401
+    assert client.post("/api/auth/login", json={"username": "analyst", "password": "test-password"}).status_code == 200
+    before = len(requests)
+    assert client.get("/api/metrics/dashboard?workspace_id=hr").status_code == 403
+    assert client.post("/api/metrics/config?workspace_id=hr", json={}).status_code == 403
+    assert client.get("/api/metrics/arbitrary?workspace_id=sales").status_code == 404
+    assert len(requests) == before
+    assert client.get("/api/metrics/series?workspace_id=sales&start=2024-01-01&end=2024-01-31&sql=DROP").status_code == 200
+    assert requests[-1].url.path == "/metrics/series"
+    assert requests[-1].url.params["workspace_id"] == "sales" and "sql" not in requests[-1].url.params
+    assert client.post("/api/metrics/config?workspace_id=sales", json={"display_currency": "rial"}).status_code == 200

@@ -158,6 +158,12 @@ def init_db(db_path: Path | None = None) -> None:
                 FOREIGN KEY(workspace_id, source_id) REFERENCES _meta_data_sources(workspace_id,id)
             );
             CREATE INDEX IF NOT EXISTS _meta_fingerprint_lookup ON _meta_import_fingerprints(workspace_id,digest);
+            CREATE TABLE IF NOT EXISTS _meta_dashboard_settings (
+                workspace_id TEXT PRIMARY KEY REFERENCES _meta_workspaces(id),
+                config_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS _meta_sync_runs_source_history ON _meta_sync_runs(workspace_id,source_id,id);
             """
         )
         conn.execute("BEGIN IMMEDIATE")

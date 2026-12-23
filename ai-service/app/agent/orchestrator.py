@@ -2,6 +2,7 @@ import time
 import logging
 import json
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from google.genai import types
@@ -12,6 +13,7 @@ from app.database import normalize_workspace_id
 from app.models import ChatResponse, QueryTable, TokenUsage, TraceStep
 from app.services.gemini_service import GeminiConfigError, GeminiService
 from app.services.ingestion_service import list_datasets, list_kb_documents
+from app.services.metrics_engine import METRICS, dashboard, json_number
 from app.tools.chart_tool import build_chart_config
 from app.tools.knowledge_tool import search_knowledge_base
 from app.tools.query_tool import execute_sql_query
@@ -64,6 +66,20 @@ def _build_tool_declarations() -> list[types.Tool]:
             ),
         ),
         types.FunctionDeclaration(
+            name="get_business_metrics",
+            description="Read the same deterministic, validated business metrics used by the dashboard. Use it for standard KPIs and period comparisons. Returns values, confirmed units and availability. An unavailable metric must not be reconstructed by guessing its definition.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "metric_id": types.Schema(type=types.Type.STRING, description="A metric ID, e.g. total_sales, net_revenue, order_count, gross_profit, gross_margin, net_profit, unique_customers, new_customers, returning_customers, products_sold, average_order_value, total_cost, purchase_frequency. Omit for all summaries."),
+                    "start": types.Schema(type=types.Type.STRING, description="Inclusive ISO or Jalali year/month/day start; omit both dates for the dashboard's default period."),
+                    "end": types.Schema(type=types.Type.STRING, description="Inclusive reporting end."),
+                    "calendar": types.Schema(type=types.Type.STRING, description="gregorian or jalali (default gregorian)."),
+                    "include_series": types.Schema(type=types.Type.BOOLEAN, description="Return the exact period time series for one metric ID instead of a summary."),
+                },
+            ),
+        ),
+        types.FunctionDeclaration(
             name="query_database",
             description=(
                 "Validate (via SQLGlot) and safely execute a single read-only SQLite SELECT query "
@@ -89,7 +105,7 @@ def _build_tool_declarations() -> list[types.Tool]:
             name="create_chart",
             description=(
                 "Generate a Chart.js v4 visualization config directly from the most recent successful "
-                "query_database result. Never pass raw data arrays; specify only column names and chart type."
+                "query_database or get_business_metrics result. Never pass raw data arrays; specify only column names and chart type."
             ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
@@ -107,12 +123,12 @@ def _build_tool_declarations() -> list[types.Tool]:
                     ),
                     "x_column": types.Schema(
                         type=types.Type.STRING,
-                        description="Exact column name from the latest SQL query for the X-axis or labels.",
+                        description="Exact column name from the latest analytical result for the X-axis or labels.",
                     ),
                     "y_columns": types.Schema(
                         type=types.Type.ARRAY,
                         items=types.Schema(type=types.Type.STRING),
-                        description="One or more exact numeric column names from the latest SQL query.",
+                        description="One or more exact numeric column names from the latest analytical result.",
                     ),
                     "series_column": types.Schema(
                         type=types.Type.STRING,
@@ -343,11 +359,45 @@ class AnalyticsReActAgent:
                 state.chart_config = None
             return result
 
+        if tool_name == "get_business_metrics":
+            metric_id = args.get("metric_id")
+            include_series = args.get("include_series", False)
+            if metric_id is not None and metric_id not in METRICS or not isinstance(include_series, bool) or include_series and not metric_id:
+                return {"status": "error", "error": "Choose a valid metric ID for a time series."}
+            report = dashboard(state.workspace_id, args.get("start"), args.get("end"), args.get("calendar", "gregorian"), include_details=include_series)
+            metrics = [item for item in report["metrics"] if metric_id is None or item["id"] == metric_id]
+            period = report["period"]
+            display_toman = {item["id"] for item in metrics if item["unit"] == "rial" and report["config"]["display_currency"] == "toman"}
+            for item in metrics:
+                item["display_unit"] = "toman" if item["id"] in display_toman else item["unit"]
+                if item["id"] in display_toman:
+                    for field_name in ("value", "previous", "change"):
+                        item[f"display_{field_name}"] = json_number(Decimal(str(item[field_name])) / 10) if item[field_name] is not None else None
+            if include_series:
+                rows = [{"date": point["date"], "jalali_date": point["label"], metric_id: point["values"][metric_id], f"previous_{metric_id}": point["previous"][metric_id]} for point in report["series"]["points"]]
+            else:
+                record = {"period_start": period["start"], "period_end": period["end"], "jalali_start": period["start_jalali"], "jalali_end": period["end_jalali"]}
+                for item in metrics:
+                    record[item["id"]] = item["value"]
+                    record[f"previous_{item['id']}"] = item["previous"]
+                    record[f"change_percent_{item['id']}"] = item["change_percent"]
+                rows = [record]
+            for row in rows:
+                for key in display_toman:
+                    for column in (key, f"previous_{key}"):
+                        value = row.get(column)
+                        row[f"{column}_toman"] = json_number(Decimal(str(value)) / 10) if value is not None else None
+            result = {"status": "success", "source": "deterministic_metrics_engine", "columns": list(rows[0]) if rows else [], "rows": rows, "row_count": len(rows), "truncated": False, "result_limited": False, "numeric_summary": {}, "metrics": metrics, "period": period, "warnings": report["warnings"]}
+            state.sql_results.append(result)
+            state.latest_success_sql = result
+            state.chart_config = None
+            return result
+
         if tool_name == "create_chart":
             if not state.latest_success_sql:
                 return {
                     "status": "error",
-                    "error": "No successful SQL query result is available yet. Run query_database first.",
+                    "error": "No successful analytical result is available yet. Run query_database or get_business_metrics first.",
                 }
             y_cols = args.get("y_columns") or []
             if isinstance(y_cols, str):

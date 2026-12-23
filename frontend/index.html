@@ -6,10 +6,12 @@
   <meta name="theme-color" content="#FFFFFF" />
   <title>Mizan Analytics</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="dashboard.css" />
   <meta name="analytics-api-base" content="" />
   <script src="vendor/chart.umd.js" defer></script>
   <script src="app.js" defer></script>
   <script src="sources.js" defer></script>
+  <script src="dashboard.js" defer></script>
 </head>
 <body>
   <div id="auth-panel" class="auth-panel" hidden>
@@ -29,14 +31,20 @@
   <div class="app-shell">
     <a class="skip-link" href="#main-content">رفتن به محتوا</a>
     <aside class="sidebar" aria-label="منوی اصلی">
-      <a class="brand" href="#analyst">
+      <a class="brand" href="#overview">
         <div class="brand-logo" aria-hidden="true"><span></span><span></span><span></span></div>
         <span class="brand-name">میزان <span>تحلیل کسب‌وکار</span></span>
       </a>
       <button id="menu-toggle" type="button" class="menu-toggle" aria-expanded="false" aria-controls="main-nav">منو</button>
       <nav id="main-nav" class="main-nav">
-        <a href="#analyst" data-page-link="analyst" aria-current="page"><span class="nav-icon icon-analyst" aria-hidden="true"></span>تحلیلگر هوشمند</a>
+        <a href="#overview" data-page-link="overview" aria-current="page"><span class="nav-icon icon-overview" aria-hidden="true"></span>نمای کلی</a>
+        <a href="#sales" data-page-link="sales" data-analytical-nav aria-disabled="true"><span class="nav-icon icon-sales" aria-hidden="true"></span>فروش</a>
+        <a href="#finance" data-page-link="finance" data-analytical-nav aria-disabled="true"><span class="nav-icon icon-finance" aria-hidden="true"></span>مالی</a>
+        <a href="#customers" data-page-link="customers" data-analytical-nav aria-disabled="true"><span class="nav-icon icon-customers" aria-hidden="true"></span>مشتریان</a>
+        <a href="#products" data-page-link="products" data-analytical-nav aria-disabled="true"><span class="nav-icon icon-products" aria-hidden="true"></span>محصولات</a>
+        <div class="nav-divider" aria-hidden="true"></div>
         <a href="#datasets" data-page-link="datasets"><span class="nav-icon icon-dataset" aria-hidden="true"></span>منابع داده <span id="dataset-count" class="nav-count">0</span></a>
+        <a href="#analyst" data-page-link="analyst"><span class="nav-icon icon-analyst" aria-hidden="true"></span>دستیار هوشمند</a>
         <a href="#knowledge" data-page-link="knowledge"><span class="nav-icon icon-knowledge" aria-hidden="true"></span>دانش کسب‌وکار <span id="kb-count" class="nav-count">0</span></a>
         <a href="#settings" data-page-link="settings"><span class="nav-icon icon-settings" aria-hidden="true"></span>تنظیمات</a>
       </nav>
@@ -49,7 +57,7 @@
     <main id="main-content" class="main-area" tabindex="-1">
       <header class="topbar">
         <div class="topbar-context">
-          <span id="page-label" class="page-label">تحلیلگر هوشمند</span>
+          <span id="page-label" class="page-label">نمای کلی</span>
           <label class="workspace-control" for="workspace-select">
             <span>کسب‌وکار</span>
             <select id="workspace-select" disabled></select>
@@ -62,7 +70,13 @@
         </div>
       </header>
 
-      <section id="page-analyst" class="page analyst-page" aria-label="تحلیلگر هوشمند">
+      <section id="page-overview" class="page dashboard-page" aria-label="داشبورد پایش کسب‌وکار">
+        <div class="dashboard-content" id="dashboard-content">
+          <div class="dashboard-loading" role="status"><span class="spinner"></span> در حال دریافت شاخص‌های کسب‌وکار…</div>
+        </div>
+      </section>
+
+      <section id="page-analyst" class="page analyst-page" aria-label="دستیار هوشمند" hidden>
         <div id="chat-messages" class="chat-messages" role="log" aria-label="گفتگوی تحلیلی" aria-live="polite">
           <div id="welcome-card" class="welcome-card">
             <h1>داده‌های کسب‌وکار خود را بررسی کنید</h1>
@@ -177,6 +191,11 @@
               <div><dt>کسب‌وکار فعال</dt><dd id="settings-workspace" dir="auto">—</dd></div>
               <div><dt>حداکثر حجم بارگذاری</dt><dd><span data-upload-limit>20</span> MB</dd></div>
             </dl>
+          </section>
+          <section class="settings-section" aria-labelledby="dashboard-settings-title">
+            <h2 id="dashboard-settings-title">تنظیمات داشبورد و تعریف شاخص‌ها</h2>
+            <p class="field-hint">تعریف مبلغ، هزینه و منبع اصلی را بررسی کنید تا شاخص‌ها با اطلاعات کسب‌وکار شما سازگار باشند.</p>
+            <div id="dashboard-settings"><p class="empty-hint">در حال دریافت تنظیمات…</p></div>
           </section>
           <section class="settings-section" aria-labelledby="service-title">
             <h2 id="service-title">سرویس تحلیل</h2>

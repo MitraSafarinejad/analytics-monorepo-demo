@@ -1,10 +1,12 @@
-# Analytics Monorepo Demo — AI Data Analyst (ReAct + SQLGlot + Local RAG)
+# Mizan — Business Monitoring Dashboard and AI Analyst
 
 An independent, lightweight AI-powered natural-language data analytics platform built as a three-service monorepo. Users can upload their own structured datasets (**CSV / Excel**) and business documents (**PDF / Markdown / TXT**), then ask analytical questions in natural language (English or Persian) to receive grounded answers, validated SQL queries, interactive **Chart.js** visualizations, data tables, and a full **Execution Trace**.
 
 ---
 
 ## Key Capabilities
+
+- **Dashboard-first monitoring:** A Persian RTL overview and reusable sales, finance, customer and product views share a deterministic semantic layer and Metrics Engine. Standard KPI values, period comparisons, validated breakdowns and freshness are available without an LLM request.
 
 - **Dynamic User Data Ingestion:** Upload arbitrary CSV/XLSX files into workspace-isolated SQLite tables with automatic column profiling (semantic types, date normalization to `YYYY-MM-DD`, min/max ranges, sample values, and duplicate table protection).
 - **Local Knowledge Base (RAG without Vector DB overhead):** Extract and chunk PDF, Markdown, and TXT files locally, indexed with **SQLite FTS5 (`unicode61`)** and ranked with **BM25** (with keyword fallback).
@@ -84,11 +86,14 @@ Open `http://127.0.0.1:3000`. Nginx proxies `/api/` to the Gateway; AI Service a
 ## Manual smoke test
 
 1. Sign in if authentication is configured and select the desired workspace.
-2. Open the Persian Data Sources page and use the six-step wizard to upload `sample-data/orders.csv`, `customers.csv`, and `products.csv`. Upload `business_kpi_rules.md` from the Knowledge page. Choose the correct unique keys and amount units for the sample data.
-3. Inspect the schemas and any data-quality warnings.
-4. Ask for monthly net revenue in a line chart. Check the SQL, data table, verification and execution trace.
-5. Switch workspaces and confirm the dataset lists and chat history are scoped correctly.
+2. Open the Persian Data Sources page and use the six-step wizard to upload `sample-data/orders.csv`, `customers.csv`, and `products.csv`. Upload `business_kpi_rules.md` from the Knowledge page. Confirm the unique keys, semantic roles and recorded amount units. Use the unspecified currency option for demo amounts without a confirmed Rial or Toman unit.
+3. Return to the Overview. Check the KPI cards, date range, previous-period comparison, product breakdown and source status. Confirm data quality warnings and metric availability in the dashboard settings.
+4. Open the Finance and Customer pages as available. Select a KPI, change the reporting period, and cross-filter by a product. Check that the values and chart update together.
+5. Open the analytical assistant and ask for monthly net revenue. Check the validated metric or SQL evidence, data table, verification and execution trace.
+6. Switch workspaces and confirm dashboard values, sources, settings and chat history are scoped correctly.
 
 Run the offline test suites from `ai-service` and `backend` separately using `python -m pytest -q tests`. GitHub Actions also checks the frontend JavaScript. Additional AI Service settings are documented in [ai-service/README.md](../ai-service/README.md).
 
 See [Data ingestion and synchronization](data_sources.md) for the connector architecture, Google Sheets configuration, API contracts, migration, validation rules and browser testing.
+
+See [Business monitoring dashboard](business_dashboard.md) for the semantic model, metric definitions, dashboard API, configuration, Persian time filters, screenshots and verification details.

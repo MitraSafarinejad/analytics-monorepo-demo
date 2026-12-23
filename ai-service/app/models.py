@@ -50,6 +50,22 @@ class SourceScheduleRequest(BaseModel):
     interval_minutes: int = Field(ge=0, le=43200)
 
 
+class DashboardSettings(BaseModel):
+    dataset_id: int | None = Field(default=None, gt=0)
+    amount_grain: Literal["auto", "invoice", "line"] = "auto"
+    net_mode: Literal["auto", "none", "already_net", "completed", "separate"] = "auto"
+    net_amount_column: str | None = Field(default=None, max_length=60)
+    completed_status: str = Field(default="completed", min_length=1, max_length=100)
+    cost_mode: Literal["auto", "recorded", "cogs_total", "cogs_unit", "all_expenses"] = "auto"
+    operating_expense_column: str | None = Field(default=None, max_length=60)
+    all_expenses_confirmed: bool = False
+    legacy_currency: Literal["unspecified", "rial", "toman"] = "unspecified"
+    display_currency: Literal["rial", "toman"] = "toman"
+    poll_seconds: int = Field(default=30, ge=15, le=300)
+    product_dataset_id: int | None = Field(default=None, gt=0)
+    customer_dataset_id: int | None = Field(default=None, gt=0)
+
+
 class DatasetInfo(BaseModel):
     id: int
     workspace_id: str

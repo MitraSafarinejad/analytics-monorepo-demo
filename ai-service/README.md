@@ -59,3 +59,5 @@ The frontend handles workspace switching, file limits, column `original_name` an
 Docker Compose keeps AI Service and Gateway internal and publishes only the frontend on loopback. Use TLS at the public entry point, configure allowed origins and manage credentials securely when deploying externally. Session state and rate limits are process-local; multiple workers need a shared session and rate-limit store.
 
 See [Data ingestion and synchronization](../docs/data_sources.md) for configuration, API contracts, migrations, schedules, and testing.
+
+The deterministic Metrics Engine and Semantic Layer expose `/metrics/dashboard`, `/metrics/summary`, `/metrics/series`, `/metrics/breakdowns`, `/metrics/status`, `/metrics/available`, and workspace-scoped GET/POST `/metrics/config`. See [Business monitoring dashboard](../docs/business_dashboard.md) for metric definitions, validated relationships, configuration, period handling and API examples. The assistant's `get_business_metrics` tool reuses the same engine.
